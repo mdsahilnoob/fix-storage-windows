@@ -19,7 +19,10 @@ Cleanup recommendations are informational only. You decide whether to act on the
 
 - Windows 10 or Windows 11, x64
 - Node.js 22 or newer, including npm
+- Windows PowerShell 5.1 (`powershell.exe`) for read-only CIM volume discovery
 - Windows Terminal, PowerShell, PowerShell 7, or Windows Console
+
+Runtime validation is still partial. See [WINDOWS.md](WINDOWS.md) and the [progress and validation notes](docs/windows-progress.md) before treating output as release-verified.
 
 The native Recycle Bin bridge from earlier development is archived source only. It is not reached by v1 runtime paths and is not included in the published package.
 
@@ -43,7 +46,7 @@ The terminal status line tells you which engine ran:
 - `TypeScript scanner — selected manually`: `--scanner typescript` was used.
 - `TypeScript scanner — demo`: synthetic demo data was used.
 
-JSON output includes the same information under `scanner.engine`, `scanner.fallback`, and `scanner.notice`. Linux and macOS remain TypeScript-only. The bundled scanner path and fallback state are shown in the UI and in JSON `scanner` metadata.
+JSON output includes the same information under `scanner.engine`, `scanner.fallback`, and `scanner.notice`. The published package targets Windows x64 only. Shared TypeScript sources retain Linux/macOS reference paths, but the launcher exits on those platforms; use the original project there. The bundled scanner path and fallback state are shown in the UI and in JSON `scanner` metadata.
 
 ## Quick start (PowerShell)
 
@@ -89,7 +92,7 @@ fix-storage                    # interactive read-only analysis
 fix-storage --demo             # synthetic data; reads and changes nothing
 fix-storage --plain            # text storage report
 fix-storage --json             # JSON storage report
-fix-storage --drives           # volumes, capacities and unassigned volumes
+fix-storage --drives           # discovered volumes, capacities, and volumes without drive letters
 fix-storage --drives --json    # machine-readable volume report
 fix-storage --drive C:\        # select by drive path
 fix-storage --drive 2          # select the second reported drive
@@ -144,7 +147,7 @@ command again with a different `--drive` value to scan another volume.
 
 Cleanup-related options such as `--clean`, `--delete`, `--recycle`, `--apply`, `--execute`, and `--dry-run` are rejected with an explanation. They are never passed to any native backend.
 
-Drive selectors accept a one-based number, displayed name, volume label, mount point, volume GUID, or an absolute path on the volume.
+Drive selectors accept a one-based number, displayed name, volume label, a drive-letter root, a volume GUID, or an absolute path on a discovered volume. Volumes mounted only inside a folder, without a drive letter, are not currently selectable.
 
 ### Interactive keys
 
