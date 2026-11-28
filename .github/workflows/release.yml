@@ -29,6 +29,23 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable-x86_64-pc-windows-gnu
+          target: x86_64-pc-windows-gnu
+
+      - name: Install MinGW linker
+        shell: pwsh
+        run: |
+          choco install mingw --no-progress -y
+          gcc --version
+
+      - name: Build the bundled Rust scanner
+        run: cargo build --release --manifest-path scanner-rust/Cargo.toml
+
+      - name: Bundle and verify the Rust scanner
+        run: node tools/verify-rust-binary.cjs --binary scanner-rust/target/release/fix-storage-scanner-rust.exe --update
+
       - name: Pack
         shell: pwsh
         run: |
@@ -60,7 +77,7 @@ jobs:
           fix-storage --help
           ```
 
-          The Windows port targets Windows 10/11 x64 and Node.js 22+. Review WINDOWS.md for current validation status.
+          The Windows port targets Windows 10/11 x64 and Node.js 22+. Windows x64 uses the bundled Rust scanner by default and falls back to TypeScript when it is unavailable or fails. Review WINDOWS.md for current validation status.
           '@ | Add-Content -LiteralPath 'notes.md'
 
       - name: Publish the GitHub release

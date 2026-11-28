@@ -68,7 +68,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "cleanup rejection check failed with $LASTEXITCODE" }
       - name: Read-only AST and command safety check
         run: npm run check:readonly
-      - name: Package contents exclude scripts
+      - name: Verify bundled Rust scanner
+        run: npm run verify:rust
+      - name: Package contents exclude scripts and include the scanner
         shell: pwsh
         run: |
           $pack = npm pack --json --dry-run --ignore-scripts | Out-String | ConvertFrom-Json
@@ -78,6 +80,8 @@ jobs:
             throw "package unexpectedly contains scripts/"
           }
           if (-not ($paths -contains 'bin/fix-storage.cjs')) { throw "package is missing bin/fix-storage.cjs" }
+          if (-not ($paths -contains 'bin/rust/fix-storage-scanner-rust.exe')) { throw "package is missing the Rust scanner" }
+          if (-not ($paths -contains 'bin/rust/manifest.json')) { throw "package is missing the Rust manifest" }
           if (-not ($paths -match '^dist/')) { throw "package is missing dist/" }
 
   rust-scanner:
@@ -99,6 +103,12 @@ jobs:
         with:
           toolchain: ${{ matrix.toolchain }}
           target: ${{ matrix.target }}
+      - name: Install MinGW linker for GNU target
+        if: matrix.target == 'x86_64-pc-windows-gnu'
+        shell: pwsh
+        run: |
+          choco install mingw --no-progress -y
+          gcc --version
       - name: Rust tests
         run: cargo test --manifest-path scanner-rust/Cargo.toml --target ${{ matrix.target }}
       - name: Rust release build

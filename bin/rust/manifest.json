@@ -1,0 +1,8 @@
+{
+  "name": "fix-storage-scanner-rust",
+  "version": "0.1.0",
+  "target": "x86_64-pc-windows-gnu",
+  "architecture": "x86_64",
+  "sha256": "8AF27B5E4CBFEE9CD3D418CADE734708DAEB88B4176A9203374B8D6A8FB86C8F",
+  "size": 677298
+}

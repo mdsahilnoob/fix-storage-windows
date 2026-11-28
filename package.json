@@ -59,7 +59,8 @@
     "scanner:reference": "bun tools/scanner-reference.ts",
     "scanner:diff": "node tools/scanner-differential.mjs",
     "check:readonly": "node tools/check-readonly.cjs",
-    "prepack": "npm run build"
+    "verify:rust": "node tools/verify-rust-binary.cjs",
+    "prepack": "npm run build && npm run verify:rust"
   },
   "dependencies": {
     "ink": "^5.2.1",
