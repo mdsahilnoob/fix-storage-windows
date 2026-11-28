@@ -263,13 +263,13 @@ Bundled GNU-target release:
   `PSAPI.DLL`, `api-ms-win-core-synch-l1-2-0.dll`
 - No MinGW-specific runtime DLL reported
 
-`npm run verify:rust` checks the PE architecture, `--version` output, size, and
+`pnpm run verify:rust` checks the PE architecture, `--version` output, size, and
 SHA-256 against the manifest. `prepack` runs that verification, so a package
 cannot be built without a valid bundled executable.
 
 CI has GNU and MSVC Windows Rust matrix jobs. The release workflow rebuilds the
 GNU executable, updates the bundled binary and manifest, verifies them, and then
-packs the npm tarball. No binary is downloaded at runtime and no release was
+packs the release tarball. No binary is downloaded at runtime and no release was
 published during this phase.
 
 The MSVC artifact is built in CI but is not the bundled executable. Clean
@@ -277,7 +277,7 @@ Windows 10/11 VM execution and MSVC runtime behavior remain unvalidated.
 
 ## Packaging
 
-`npm pack --dry-run --ignore-scripts`:
+`pnpm pack --dry-run --ignore-scripts`:
 
 - 47 files
 - Tarball: about **1.15 MB**

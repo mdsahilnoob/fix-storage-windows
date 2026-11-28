@@ -4,15 +4,17 @@ The original `fix-storage` repository is a read-only reference. Make Windows-por
 
 ## Setup (PowerShell)
 
+Requires Node.js 22+ and pnpm 11+. The test and benchmark scripts use Bun.
+
 ```powershell
-npm ci --ignore-scripts
-npm run typecheck
-npm run build
-bun test
-npm run demo
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm run typecheck
+pnpm run build
+pnpm test
+pnpm run demo
 ```
 
-Use `npm run demo` or `node bin/fix-storage.cjs --demo --plain` for development. Cleanup flags such as `--clean`, `--delete`, `--recycle` and `--dry-run` are rejected by v1 and must not be added back.
+Use `pnpm run demo` or `node bin/fix-storage.cjs --demo --plain` for development. Cleanup flags such as `--clean`, `--delete`, `--recycle` and `--dry-run` are rejected by v1 and must not be added back.
 
 ## Architecture
 

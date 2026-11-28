@@ -71,7 +71,7 @@ export function rustScannerPathArg(args: string[]): string | undefined {
   return undefined;
 }
 
-/** The executable shipped with the npm package. */
+/** The executable shipped with the published package. */
 export function bundledRustScannerPath(): string {
   return join(__dirname, "..", "..", BUNDLED_RUST_SCANNER_RELATIVE);
 }

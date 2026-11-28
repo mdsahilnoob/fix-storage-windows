@@ -40,7 +40,8 @@ The earlier Recycle Bin native bridge remains in the repository as archived sour
 ## Requirements
 
 - Windows 10 or Windows 11, x64
-- Node.js 22 or newer, including npm
+- Node.js 22 or newer
+- pnpm 11 or newer
 - Windows PowerShell 5.1 (`powershell.exe`) for read-only CIM volume discovery
 - No Rust toolchain is required for normal installation; the x64 scanner is bundled
 - Windows Terminal, PowerShell, PowerShell 7, or Windows Console
@@ -49,8 +50,8 @@ The earlier Recycle Bin native bridge remains in the repository as archived sour
 
 ```powershell
 Set-Location C:\path\to\fix-storage-windows
-npm install
-npm run build
+pnpm install --frozen-lockfile
+pnpm run build
 ```
 
 Run directly:
@@ -60,14 +61,14 @@ node bin/fix-storage.cjs --demo
 node bin/fix-storage.cjs --plain
 ```
 
-Install a user-level npm command:
+Install a user-level pnpm command:
 
 ```powershell
-npm install --global .
+pnpm add --global .
 fix-storage --help
 ```
 
-No administrator PowerShell is required or recommended.
+If pnpm reports that its global bin directory is not on `PATH`, run `pnpm setup` once and restart the terminal. No administrator PowerShell is required or recommended.
 
 ## CLI behavior
 
@@ -165,9 +166,9 @@ Do not run cleanup or deletion tests against v1. There is no cleanup operation t
 
 ```powershell
 Set-Location C:\path\to\fix-storage-windows
-npm ci --ignore-scripts
-npm run typecheck
-npm run build
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm run typecheck
+pnpm run build
 node bin/fix-storage.cjs --help
 node bin/fix-storage.cjs --demo --plain
 node bin/fix-storage.cjs --demo --json

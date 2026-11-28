@@ -18,7 +18,8 @@ Cleanup recommendations are informational only. You decide whether to act on the
 ## Requirements
 
 - Windows 10 or Windows 11, x64
-- Node.js 22 or newer, including npm
+- Node.js 22 or newer
+- pnpm 11 or newer
 - Windows PowerShell 5.1 (`powershell.exe`) for read-only CIM volume discovery
 - Windows Terminal, PowerShell, PowerShell 7, or Windows Console
 
@@ -54,8 +55,8 @@ Run from a checkout:
 
 ```powershell
 Set-Location C:\path\to\fix-storage-windows
-npm install
-npm run build
+pnpm install --frozen-lockfile
+pnpm run build
 node bin/fix-storage.cjs
 ```
 
@@ -75,16 +76,16 @@ default and falls back to TypeScript if it is missing or fails.
 To install the `fix-storage` command for your user:
 
 ```powershell
-npm install --global .
+pnpm add --global .
 fix-storage --help
 ```
 
-No administrator PowerShell is required or recommended.
+If pnpm reports that its global bin directory is not on `PATH`, run `pnpm setup` once and restart the terminal. No administrator PowerShell is required or recommended.
 
 ## Usage
 
 The examples below assume `fix-storage` is on `PATH` after
-`npm install --global .`. From a checkout, use `node bin/fix-storage.cjs` in
+`pnpm add --global .`. From a checkout, use `node bin/fix-storage.cjs` in
 place of `fix-storage`.
 
 ```powershell
@@ -104,20 +105,20 @@ fix-storage --scanner rust --plain
 Convenience scripts from the checkout:
 
 ```powershell
-npm run start                  # build, then open the interactive view
-npm run demo                   # build, then run the synthetic demo
-npm run plain                  # build, then print the plain report
+pnpm run start                  # build, then open the interactive view
+pnpm run demo                   # build, then run the synthetic demo
+pnpm run plain                  # build, then print the plain report
 ```
 
 ### Command reference
 
 These commands assume you are in the project directory. After
-`npm install --global .`, omit `node bin/fix-storage.cjs` and use `fix-storage`.
+`pnpm add --global .`, omit `node bin/fix-storage.cjs` and use `fix-storage`.
 
 | Command | What it does |
 | --- | --- |
-| `npm install` | Installs Node dependencies. |
-| `npm run build` | Compiles the TypeScript application into `dist/`. |
+| `pnpm install` | Installs Node dependencies. |
+| `pnpm run build` | Compiles the TypeScript application into `dist/`. |
 | `node bin/fix-storage.cjs` | Opens the interactive read-only UI and scans the default drive (normally `C:`). |
 | `node bin/fix-storage.cjs --drive "C:\"` | Scans `C:` explicitly. |
 | `node bin/fix-storage.cjs --drive 2` | Scans the second drive reported by `--drives`. |
@@ -135,11 +136,11 @@ These commands assume you are in the project directory. After
 | `node bin/fix-storage.cjs --scanner rust` | Forces the Rust scanner for diagnostics; falls back to TypeScript if it cannot run. |
 | `node bin/fix-storage.cjs --scanner typescript` | Forces the TypeScript scanner and skips Rust. |
 | `node bin/fix-storage.cjs --scanner-rust-path "C:\path\scanner.exe"` | Uses a specific Rust executable for diagnostics and fallback testing. |
-| `npm install --global .` | Installs the `fix-storage` command for the current user. |
+| `pnpm add --global .` | Installs the `fix-storage` command for the current user. |
 | `fix-storage` | Runs the globally installed command; remaining options are the same. |
-| `npm run start` | Builds, then opens the interactive view. |
-| `npm run demo` | Builds, then runs the demo. |
-| `npm run plain` | Builds, then prints the plain report. |
+| `pnpm run start` | Builds, then opens the interactive view. |
+| `pnpm run demo` | Builds, then runs the demo. |
+| `pnpm run plain` | Builds, then prints the plain report. |
 
 A scan is read-only and runs as the normal user. A full `C:` scan can take
 several minutes and may report protected Windows paths as unreadable. Run the
@@ -171,16 +172,16 @@ No key triggers filesystem modification.
 
 ## Development checks
 
-Normal application use only needs Node.js. The test and validation scripts use
-Bun as well as Node.
+Normal application use only needs Node.js. Building from source and the
+validation scripts also need pnpm; the test suite uses Bun.
 
 ```powershell
-npm run typecheck              # TypeScript type check
-npm test                       # Bun test suite
-npm run check:readonly         # read-only AST and command safety check
-npm run verify:rust            # bundled Rust architecture/version/SHA-256
-npm run check:app              # application smoke checks
-npm run check:compat           # disposable Windows compatibility fixtures
+pnpm run typecheck              # TypeScript type check
+pnpm test                      # Bun test suite
+pnpm run check:readonly         # read-only AST and command safety check
+pnpm run verify:rust            # bundled Rust architecture/version/SHA-256
+pnpm run check:app              # application smoke checks
+pnpm run check:compat           # disposable Windows compatibility fixtures
 ```
 
 The bundled Rust executable can be rebuilt from source when developing the
@@ -192,7 +193,7 @@ node tools/verify-rust-binary.cjs --binary scanner-rust/target/release/fix-stora
 ```
 
 Do not replace the bundled executable in a release package without rerunning
-`npm run verify:rust` and the package checks.
+`pnpm run verify:rust` and the package checks.
 
 ## Reports and accounting
 

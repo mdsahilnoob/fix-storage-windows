@@ -36,6 +36,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The archived native Recycle Bin bridge is excluded from runtime paths and the published package.
 - The Windows UI uses Ink because Pixel 0.3.1 has no Windows runtime.
 - Supported Node.js versions are 22, 24 and 26.
+- Dependency management moved from npm to pnpm 11; `package-lock.json` was replaced with `pnpm-lock.yaml`, and CI, release packaging, and contributor docs now use pnpm.
 - Windows x64 selects Rust by default; TypeScript remains the fallback and explicit override. Incomplete Rust results are never merged into a fallback scan.
 
 ### Original project history

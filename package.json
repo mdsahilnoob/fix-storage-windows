@@ -26,6 +26,7 @@
   },
   "license": "MIT",
   "author": "the fix-storage authors",
+  "packageManager": "pnpm@11.29.0",
   "main": "dist/main-windows.js",
   "bin": {
     "fix-storage": "bin/fix-storage.cjs"
@@ -60,7 +61,7 @@
     "scanner:diff": "node tools/scanner-differential.mjs",
     "check:readonly": "node tools/check-readonly.cjs",
     "verify:rust": "node tools/verify-rust-binary.cjs",
-    "prepack": "npm run build && npm run verify:rust"
+    "prepack": "pnpm run build && pnpm run verify:rust"
   },
   "dependencies": {
     "ink": "^5.2.1",

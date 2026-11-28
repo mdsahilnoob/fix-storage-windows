@@ -26,7 +26,7 @@ The active backend uses:
 - `mdls` on macOS and native Shell Explorer reveal for informational navigation;
 - in-memory recommendation generation.
 
-The archived PowerShell/C# Recycle Bin bridge is not imported by v1 runtime paths and is excluded from the published npm package. It must not be reactivated as part of v1.
+The archived PowerShell/C# Recycle Bin bridge is not imported by v1 runtime paths and is excluded from the published package. It must not be reactivated as part of v1.
 
 ## Recommendations
 
