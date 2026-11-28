@@ -1,10 +1,10 @@
 import { createRoot } from "@zenbu-labs/pixel";
 import { driveArg } from "./plain";
 import {
+  parseScannerRequest,
   rustScannerExecutable,
   rustScannerPathArg,
   scannerArg,
-  selectScannerEngine,
 } from "./core/scanner-selection";
 import { App } from "./ui/app";
 import { Store } from "./ui/store";
@@ -14,7 +14,7 @@ const args = new Set(argv);
 const store = new Store({
   demo: args.has("--demo"),
   drive: driveArg(argv),
-  scanner: selectScannerEngine(scannerArg(argv)),
+  scanner: parseScannerRequest(scannerArg(argv)),
   rustScannerPath: rustScannerPathArg(argv) ?? rustScannerExecutable(),
 });
 

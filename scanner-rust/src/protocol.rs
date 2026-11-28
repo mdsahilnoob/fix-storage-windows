@@ -30,6 +30,9 @@ pub struct ScanRequest {
 pub struct RootRequest {
     pub path: String,
     pub category: String,
+    /// Category for direct children whose names start with a dot.
+    #[serde(default)]
+    pub hidden_category: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

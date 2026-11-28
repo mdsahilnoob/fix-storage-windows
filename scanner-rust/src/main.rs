@@ -49,6 +49,23 @@ fn validate_request(request: &ScanRequest) -> Result<(), String> {
         {
             return Err(format!("unsupported category: {}", root.category));
         }
+        if let Some(hidden) = root.hidden_category.as_deref() {
+            if ![
+                "apps",
+                "developer",
+                "photos",
+                "movies",
+                "documents",
+                "music",
+                "system",
+                "caches",
+                "trash",
+            ]
+            .contains(&hidden)
+            {
+                return Err(format!("unsupported hidden category: {hidden}"));
+            }
+        }
     }
     for path in request
         .skip_paths

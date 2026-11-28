@@ -192,6 +192,7 @@ pub fn scan(
             &traversal,
             &path,
             &root.category,
+            root.hidden_category.as_deref(),
             sink,
             batch_size,
             request.options.threads.max(1),
@@ -222,6 +223,7 @@ fn scan_root(
     traversal: &Traversal<'_>,
     path: &Path,
     category: &str,
+    hidden_category: Option<&str>,
     sink: &mut dyn EventSink,
     batch_size: usize,
     threads: usize,
@@ -268,6 +270,12 @@ fn scan_root(
             return Ok(());
         }
     };
+    let child_category = |name: &std::ffi::OsStr| -> &str {
+        match hidden_category {
+            Some(hidden) if name.to_string_lossy().starts_with('.') => hidden,
+            _ => category,
+        }
+    };
     let mut directories = Vec::new();
     for entry in entries {
         if traversal.cancelled() {
@@ -277,7 +285,7 @@ fn scan_root(
             continue;
         }
         if entry.is_dir {
-            directories.push(entry.path);
+            directories.push((entry.path, child_category(&entry.name).to_string()));
             continue;
         }
         if entry.is_reparse {
@@ -288,7 +296,7 @@ fn scan_root(
                 path_key: normalize_path(&entry.path),
                 kind: "reparse".to_string(),
                 logical_bytes: entry.logical_bytes,
-                category: category.to_string(),
+                category: child_category(&entry.name).to_string(),
             });
             state.flush_entries(sink, batch_size, false)?;
         } else if entry.logical_bytes > 0 {
@@ -297,13 +305,14 @@ fn scan_root(
                 path_key: normalize_path(&entry.path),
                 kind: "file".to_string(),
                 logical_bytes: entry.logical_bytes,
-                category: category.to_string(),
+                category: child_category(&entry.name).to_string(),
             });
             state.flush_entries(sink, batch_size, false)?;
         }
     }
 
-    let measured = traversal.measure_dirs(&directories, threads);
+    let paths: Vec<PathBuf> = directories.iter().map(|(path, _)| path.clone()).collect();
+    let measured = traversal.measure_dirs(&paths, threads);
     for (index, result) in measured.into_iter().enumerate() {
         if traversal.cancelled() {
             break;
@@ -312,13 +321,13 @@ fn scan_root(
             state.add_issue(issue, sink)?;
         }
         if result.bytes > 0 {
-            let directory = &directories[index];
+            let (directory, directory_category) = &directories[index];
             state.add_entry(Entry {
                 display_path: display_path(directory),
                 path_key: normalize_path(directory),
                 kind: "directory".to_string(),
                 logical_bytes: result.bytes,
-                category: category.to_string(),
+                category: directory_category.clone(),
             });
             state.flush_entries(sink, batch_size, false)?;
         }

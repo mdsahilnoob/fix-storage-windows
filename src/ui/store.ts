@@ -29,9 +29,9 @@ import {
   type ReviewCategory,
 } from "../core/recommendations";
 import { normalPath } from "../core/windows/paths";
-import { emptySnapshot, startScan, type Item, type ScanHandle, type ScanSnapshot } from "../core/scan";
-import { rustScannerExecutable, selectScannerEngine, type ScannerEngine } from "../core/scanner-selection";
-import { startRustScan } from "../core/rust-scan";
+import { emptySnapshot, type Item, type ScanHandle, type ScanSnapshot } from "../core/scan";
+import type { ScannerRequest } from "../core/scanner-selection";
+import { demoScannerStatus, scannerNotice, startScanner, type ScannerStatus } from "../core/scanner-fallback";
 
 export interface AnalysisProgress {
   id: CategoryId;
@@ -66,13 +66,15 @@ export interface AppState {
   usage: Record<string, Usage>;
   culprits: Record<string, Culprit | "pending">;
   junkOnly: boolean;
+  /** Engine actually used, plus any fallback metadata. */
+  scanner: ScannerStatus;
 }
 
 export interface Options {
   demo: boolean;
   drive?: string;
-  /** Development-only selection; TypeScript remains the default. */
-  scanner?: ScannerEngine;
+  /** auto selects Rust on supported Windows x64; TypeScript is the fallback. */
+  scanner?: ScannerRequest;
   rustScannerPath?: string;
 }
 
@@ -107,6 +109,15 @@ export class Store {
     usage: {},
     culprits: {},
     junkOnly: false,
+    scanner: {
+      requested: "auto",
+      active: "typescript",
+      executable: null,
+      bundled: false,
+      fallback: null,
+      notice: null,
+      error: null,
+    },
   };
   private listeners = new Set<Listener>();
   private scanHandle: ScanHandle | null = null;
@@ -115,7 +126,7 @@ export class Store {
   private culpritQueue: Item[] = [];
   private usagePending = new Set<string>();
   private enrichScheduled = false;
-  private scans = new Map<string, ScanSnapshot>();
+  private scans = new Map<string, { scan: ScanSnapshot; scanner: ScannerStatus }>();
   private loads = 0;
 
   constructor(readonly options: Options) {}
@@ -287,36 +298,41 @@ export class Store {
       this.set({ layout });
       const cached = this.scans.get(drive.id);
       if (cached) {
-        this.set({ scan: cached });
+        this.set({ scan: cached.scan, scanner: cached.scanner, note: scannerNotice(cached.scanner) });
         return;
       }
-      const engine = selectScannerEngine(this.options.scanner);
-      if (engine === "rust" && this.options.demo) {
+      const request = this.options.scanner ?? "auto";
+      if (this.options.demo && request === "rust") {
         throw new Error("the Rust scanner cannot be used with --demo");
       }
-      const start: (target: Layout, update: (snapshot: ScanSnapshot) => void) => ScanHandle =
-        this.options.demo
-          ? startDemoScan
-          : engine === "rust"
-            ? (target, update) => {
-                const executable = this.options.rustScannerPath ?? rustScannerExecutable();
-                if (!executable) {
-                  throw new Error("the Rust scanner requires --scanner-rust-path or FIX_STORAGE_RUST_SCANNER");
-                }
-                return startRustScan(target, update, { executable });
-              }
-            : startScan;
-      const handle = start(layout, (scan) => {
+      let handle: ScanHandle;
+      const apply = (scan: ScanSnapshot) => {
         if (this.scanHandle !== handle) return;
-        if (scan.phase === "completed") this.scans.set(drive.id, scan);
+        if (scan.phase === "completed") this.scans.set(drive.id, { scan, scanner: this.state.scanner });
+        const fallback = this.state.scanner.fallback?.message;
         const note =
           scan.phase === "cancelled"
-            ? "Analysis cancelled; partial results are shown and category recommendations are unavailable."
+            ? `Analysis cancelled; partial results are shown and category recommendations are unavailable.${fallback ? ` ${fallback}` : ""}`
             : scan.phase === "failed"
-              ? `Analysis failed${scan.error ? `: ${scan.error}` : ""}. Partial results only.`
-              : this.state.note;
+              ? `Analysis failed${scan.error ? `: ${scan.error}` : ""}. Partial results only.${fallback ? ` ${fallback}` : ""}`
+              : fallback ?? this.state.note;
         this.set({ scan, note });
-      });
+      };
+
+      if (this.options.demo) {
+        const scanner = demoScannerStatus(request);
+        this.set({ scanner, note: scanner.notice });
+        handle = startDemoScan(layout, apply);
+      } else {
+        handle = startScanner(layout, apply, {
+          request,
+          rustPath: this.options.rustScannerPath,
+          onStatus: (scanner) => {
+            if (ticket !== this.loads) return;
+            this.set({ scanner, note: scannerNotice(scanner) });
+          },
+        });
+      }
       this.scanHandle = handle;
     } catch (error) {
       if (ticket === this.loads) {
@@ -335,7 +351,9 @@ export class Store {
     if (action || drives.length < 2) return;
     const next = ((index % drives.length) + drives.length) % drives.length;
     if (next === drive) return;
-    if (this.state.scan.phase === "completed") this.scans.set(drives[drive].id, this.state.scan);
+    if (this.state.scan.phase === "completed") {
+      this.scans.set(drives[drive].id, { scan: this.state.scan, scanner: this.state.scanner });
+    }
     this.stopWork();
     this.set({ drive: next, scan: emptySnapshot(), note: null, stack: [], children: [], listing: false, row: 0, pane: "sidebar", recommendation: null });
     void this.load();

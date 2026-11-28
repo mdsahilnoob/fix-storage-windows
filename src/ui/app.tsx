@@ -8,6 +8,7 @@ import { classify, shortAge, type Verdict } from "../core/classify";
 import { capacity, gb, size, tilde } from "../core/format";
 import { IS_MAC, IS_WINDOWS, REVEAL_LABEL } from "../core/platform";
 import { REVIEW_CATEGORIES, type ReviewCategory } from "../core/recommendations";
+import { scannerLabel } from "../core/scanner-fallback";
 import { unmeasuredBytes, type Item } from "../core/scan";
 import { BAR_ROWS, BarCanvas, HEADROOM_ROWS, diskSegments, type BarModel } from "./bar";
 import { MAX_ROWS, type AppState, type Store } from "./store";
@@ -278,6 +279,7 @@ function TopLine(ctx: Ctx) {
         <T fs={fs} bold>fix-storage</T>
         <DriveTabs {...ctx} />
         {mode ? <T fs={fs} color={AMBER} style={{ margin: { left: ch(fs, 2) } }}>{mode}</T> : null}
+        <T fs={fs} color={FAINT} style={{ margin: { left: ch(fs, 2) } }}>{scannerLabel(state.scanner)}</T>
         {state.layout?.lookOnly ? <T fs={fs} color={AMBER} style={{ margin: { left: ch(fs, 2) } }}>look only</T> : null}
       </Box>
       <Box style={{ flexShrink: 1, minWidth: 0, justifyContent: "end" }}>{status}</Box>

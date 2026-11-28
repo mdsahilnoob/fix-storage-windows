@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { demoDrives, demoLayout } from "../src/core/demo";
 import { toJson, toText } from "../src/plain";
 import { startRustScan } from "../src/core/rust-scan";
+import { startScanner } from "../src/core/scanner-fallback";
 import { startScan } from "../src/core/scan";
 
 const rustExe = join(import.meta.dir, "..", "scanner-rust", "target", "release", "fix-storage-scanner-rust.exe");
@@ -44,6 +45,15 @@ async function main() {
         jsonPartial: rustJson.partial,
         blocked: rust.blocked.length,
         categories: rustJson.categories.length,
+      }),
+    );
+
+    const automaticHandle = startScanner(layout, () => {}, { request: "auto" });
+    const automatic = await automaticHandle.done;
+    results.push(
+      report("auto selects the bundled Rust scanner", automatic.phase === "completed" && automaticHandle.status().active === "rust", {
+        phase: automatic.phase,
+        status: automaticHandle.status(),
       }),
     );
 

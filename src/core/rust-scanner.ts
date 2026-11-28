@@ -14,6 +14,8 @@ export type RustScanPhase = "scanning" | "completed" | "cancelled" | "failed";
 export interface RustRoot {
   path: string;
   category: CategoryId;
+  /** Category for direct dot-prefixed children, matching Layout.Root.hidden. */
+  hiddenCategory?: CategoryId;
 }
 
 export interface RustVolume {
@@ -100,6 +102,7 @@ export interface RustScanResult {
 
 export interface RustScannerOptions {
   executable: string;
+  /** Diagnostic/test arguments passed before any scanner flags. */
   args?: string[];
   /** Maximum time for the entire scan, including startup. */
   timeoutMs?: number;
@@ -120,7 +123,7 @@ export interface RustScannerHandle {
   kill(): void;
 }
 
-class RustProtocolError extends Error {}
+export class RustProtocolError extends Error {}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

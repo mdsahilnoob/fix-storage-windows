@@ -4,9 +4,9 @@ import { describePartition, listDrives, mountCommand, pickDrive, type Drive, typ
 import { capacity, gb, size, tilde } from "./core/format";
 import { layoutFor, type Layout } from "./core/layout";
 import { IS_MAC, IS_WINDOWS } from "./core/platform";
-import { rustScannerExecutable, rustScannerPathArg, scannerArg, selectScannerEngine } from "./core/scanner-selection";
-import { startRustScan } from "./core/rust-scan";
-import { diskSpace, startScan, unmeasuredBytes, type ScanHandle, type ScanSnapshot } from "./core/scan";
+import { parseScannerRequest, rustScannerExecutable, rustScannerPathArg, scannerArg } from "./core/scanner-selection";
+import { demoScannerStatus, scannerLabel, startScanner, type ScannerStatus } from "./core/scanner-fallback";
+import { diskSpace, unmeasuredBytes, type ScanHandle, type ScanSnapshot } from "./core/scan";
 
 /** The value given with --drive, as `--drive x` or `--drive=x`. */
 export function driveArg(args: string[]): string | undefined {
@@ -33,26 +33,29 @@ export async function runPlain(args: string[]): Promise<void> {
   const drive = pickDrive(wanted, drives);
   if (!drive) throw new Error(`no drive matches ${wanted}; fix-storage --drives lists them`);
   const layout = demo ? demoLayout(drive) : await layoutFor(drive);
-  const engine = selectScannerEngine(scannerArg(args));
-  if (engine === "rust" && demo) throw new Error("the Rust scanner cannot be used with --demo");
-  const start: (target: Layout, update: (snapshot: ScanSnapshot) => void) => ScanHandle =
-    demo
-      ? startDemoScan
-      : engine === "rust"
-        ? (target, update) => {
-            const executable = rustScannerPathArg(args) ?? rustScannerExecutable();
-            if (!executable) throw new Error("the Rust scanner requires --scanner-rust-path or FIX_STORAGE_RUST_SCANNER");
-            return startRustScan(target, update, { executable });
-          }
-        : startScan;
+  const request = parseScannerRequest(scannerArg(args));
+  if (demo && request === "rust") throw new Error("the Rust scanner cannot be used with --demo");
   const live = process.stderr.isTTY === true;
+  let scannerStatus: ScannerStatus | null = null;
 
-  const handle = start(layout, (snapshot) => {
-    if (!live || snapshot.phase !== "scanning") return;
-    const columns = process.stderr.columns ?? 80;
-    const line = `${gb(snapshot.measured)} measured  ${tilde(snapshot.current)}`;
-    process.stderr.write(`\r\x1b[2K${line.slice(0, columns - 1)}`);
-  });
+  const handle: ScanHandle = demo
+    ? (() => {
+        scannerStatus = demoScannerStatus(request);
+        return startDemoScan(layout, () => {});
+      })()
+    : startScanner(layout, (snapshot) => {
+        if (!live || snapshot.phase !== "scanning") return;
+        const columns = process.stderr.columns ?? 80;
+        const engine = scannerStatus ? `${scannerLabel(scannerStatus)} · ` : "";
+        const line = `${engine}${gb(snapshot.measured)} measured  ${tilde(snapshot.current)}`;
+        process.stderr.write(`\r\x1b[2K${line.slice(0, columns - 1)}`);
+      }, {
+        request,
+        rustPath: rustScannerPathArg(args) ?? rustScannerExecutable(),
+        onStatus: (status) => {
+          scannerStatus = status;
+        },
+      });
   process.on("SIGINT", () => {
     handle.cancel();
     if (live) process.stderr.write("\r\x1b[2K");
@@ -61,7 +64,7 @@ export async function runPlain(args: string[]): Promise<void> {
 
   const scan = await handle.done;
   if (live) process.stderr.write("\r\x1b[2K");
-  process.stdout.write(json ? toJson(scan, layout) : toText(scan, layout, drives.length));
+  process.stdout.write(json ? toJson(scan, layout, scannerStatus) : toText(scan, layout, drives.length, scannerStatus));
   // A failed scan is not a successful report, even though partial output is
   // still printed for diagnosis.
   if (scan.phase === "failed") process.exitCode = 1;
@@ -119,11 +122,22 @@ function drivesText(drives: Drive[], spaces: Array<{ total: number; used: number
   return lines.join("\n") + "\n";
 }
 
-export function toJson(scan: ScanSnapshot, layout: Layout): string {
+export function toJson(scan: ScanSnapshot, layout: Layout, scanner?: ScannerStatus | null): string {
   return (
     JSON.stringify(
       {
         drive: { ...driveInfo(layout.drive), lookOnly: layout.lookOnly },
+        scanner: scanner
+          ? {
+              requested: scanner.requested,
+              engine: scanner.active,
+              executable: scanner.executable,
+              bundled: scanner.bundled,
+              fallback: scanner.fallback,
+              notice: scanner.notice,
+              error: scanner.error,
+            }
+          : undefined,
         phase: scan.phase,
         partial: scan.phase !== "completed",
         unmeasured: unmeasuredBytes(scan),
@@ -148,12 +162,18 @@ export function toJson(scan: ScanSnapshot, layout: Layout): string {
   );
 }
 
-export function toText(scan: ScanSnapshot, layout: Layout, driveCount: number): string {
+export function toText(scan: ScanSnapshot, layout: Layout, driveCount: number, scanner?: ScannerStatus | null): string {
   const lines: string[] = [];
   const { drive } = layout;
   if (!IS_MAC) {
     const where = drive.name === drive.mount ? "" : ` at ${drive.mount}`;
     lines.push(`${drive.name}${where} (${drive.fstype}${drive.device ? `, ${drive.device}` : ""})`);
+  }
+  if (scanner) {
+    const reason =
+      scanner.fallback?.message ??
+      (scanner.notice === "Demo mode uses the TypeScript scanner." ? null : scanner.notice);
+    lines.push(`Scanner: ${scannerLabel(scanner)}${reason ? ` — ${reason}` : ""}`);
   }
   lines.push(`${gb(scan.used)} of ${capacity(scan.total)} used, ${gb(scan.available)} available`);
   if (scan.total > 0 && scan.measured > scan.used) {

@@ -5,6 +5,7 @@ import { shortAge } from "../core/classify";
 import { capacity, gb, size, tilde } from "../core/format";
 import type { Recommendation } from "../core/recommendations";
 import { unmeasuredBytes, type Item } from "../core/scan";
+import { scannerLabel } from "../core/scanner-fallback";
 import { diskSegments } from "./bar";
 import type { Store } from "./store";
 
@@ -28,13 +29,15 @@ function hash(a: number, b: number): number {
 }
 
 function statusText(store: Store): { text: string; color: string } {
-  const scan = store.get().scan;
-  if (scan.phase === "scanning") return { text: `measuring ${tilde(scan.current)}`, color: MUTED };
+  const state = store.get();
+  const scan = state.scan;
+  const engine = scannerLabel(state.scanner);
+  if (scan.phase === "scanning") return { text: `${engine} · measuring ${tilde(scan.current)}`, color: MUTED };
   if (scan.phase === "cancelled") {
-    return { text: `cancelled · partial · ${size(unmeasuredBytes(scan))} unmeasured`, color: "yellow" };
+    return { text: `${engine} · cancelled · partial · ${size(unmeasuredBytes(scan))} unmeasured`, color: "yellow" };
   }
-  if (scan.phase === "failed") return { text: `failed · partial${scan.error ? ` · ${scan.error}` : ""}`, color: "red" };
-  return { text: "scan complete", color: FAINT };
+  if (scan.phase === "failed") return { text: `${engine} · failed · partial${scan.error ? ` · ${scan.error}` : ""}`, color: "red" };
+  return { text: `${engine} · scan complete`, color: FAINT };
 }
 
 /** One-line character heatmap: the single top storage bar. */

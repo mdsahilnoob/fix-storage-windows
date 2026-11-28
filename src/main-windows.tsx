@@ -1,10 +1,10 @@
 import { createElement } from "react";
 import { driveArg } from "./plain";
 import {
+  parseScannerRequest,
   rustScannerExecutable,
   rustScannerPathArg,
   scannerArg,
-  selectScannerEngine,
 } from "./core/scanner-selection";
 import { Store } from "./ui/store";
 import { createWindowsApp, type InkModule } from "./ui/windows-app";
@@ -19,7 +19,7 @@ async function main(): Promise<void> {
   const store = new Store({
     demo: args.has("--demo"),
     drive: driveArg(argv),
-    scanner: selectScannerEngine(scannerArg(argv)),
+    scanner: parseScannerRequest(scannerArg(argv)),
     rustScannerPath: rustScannerPathArg(argv) ?? rustScannerExecutable(),
   });
   const ink = await importModule("ink");

@@ -89,6 +89,7 @@ fn root(path: &Path, category: &str) -> RootRequest {
     RootRequest {
         path: path.to_string_lossy().to_string(),
         category: category.to_string(),
+        hidden_category: None,
     }
 }
 
@@ -141,6 +142,30 @@ fn traverses_and_aggregates_logical_sizes() {
         .unwrap();
     assert_eq!(file.kind, EntryKind::File.as_str());
     assert_eq!(file.logical_bytes, 1000);
+}
+
+#[test]
+fn hidden_dot_children_use_the_root_hidden_category() {
+    let fixture = Fixture::new("hidden");
+    fixture.write("visible/a.bin", 100);
+    fixture.write(".hidden/b.bin", 200);
+    fixture.write(".hidden-file.bin", 50);
+    let mut hidden_root = root(&fixture.root, "documents");
+    hidden_root.hidden_category = Some("developer".to_string());
+    let request = request(&fixture.root, vec![hidden_root], vec![], vec![], 1_000_000);
+    let result = scan(&request, &mut NullSink, &AtomicBool::new(false)).unwrap();
+
+    assert_eq!(result.summary.measured_bytes, 350);
+    assert_eq!(result.summary.category_bytes["documents"], 100);
+    assert_eq!(result.summary.category_bytes["developer"], 250);
+    assert_eq!(
+        result
+            .entries
+            .iter()
+            .filter(|entry| entry.category == "developer")
+            .count(),
+        2
+    );
 }
 
 #[test]

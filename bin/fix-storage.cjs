@@ -24,9 +24,10 @@ Usage: fix-storage [options]
 ${linux || windows ? `  --drives       List mounted drives${windows ? " and volumes without access paths" : ", and partitions that are not mounted"}, and exit.
   --drive <d>    Start on drive <d>: its number from --drives, its name, mount
                   point, label or device, or any path on it.
-  --scanner <s>  Development-only: typescript (default) or rust.
+  --scanner <s>  auto (default), typescript, or rust. Windows x64 uses the
+                  bundled Rust scanner automatically; TypeScript is the fallback.
   --scanner-rust-path <p>
-                  Executable path for the development Rust scanner.
+                  Diagnostic override for the Rust executable path.
 ` : ""}  -h, --help     Show this help.
 
 Automated cleanup is not supported in v1. Recommendations are informational
@@ -56,7 +57,7 @@ if (args.includes("-h") || args.includes("--help")) {
 }
 
 const known = new Set(["--demo", "--plain", "--json", "--drives"]);
-const scannerOptions = new Set(["typescript", "rust"]);
+const scannerOptions = new Set(["auto", "typescript", "rust"]);
 let unknown;
 for (let i = 0; i < args.length; i++) {
   const arg = args[i];
@@ -73,13 +74,13 @@ for (let i = 0; i < args.length; i++) {
     }
   } else if (arg === "--scanner") {
     if (!args[i + 1] || !scannerOptions.has(args[i + 1])) {
-      process.stderr.write(`fix-storage: --scanner needs typescript or rust\n\n${HELP}`);
+      process.stderr.write(`fix-storage: --scanner needs auto, typescript or rust\n\n${HELP}`);
       process.exit(2);
     }
     i++;
   } else if (arg.startsWith("--scanner=")) {
     if (!scannerOptions.has(arg.slice("--scanner=".length))) {
-      process.stderr.write(`fix-storage: --scanner needs typescript or rust\n\n${HELP}`);
+      process.stderr.write(`fix-storage: --scanner needs auto, typescript or rust\n\n${HELP}`);
       process.exit(2);
     }
   } else if (arg === "--scanner-rust-path") {

@@ -5,6 +5,7 @@ import type { Layout } from "./layout";
 import { normalPath } from "./windows/paths";
 import {
   launchRustScanner,
+  RustProtocolError,
   type RustEntry,
   type RustIssue,
   type RustRuntimeStats,
@@ -15,11 +16,27 @@ import {
 
 export interface RustScanOptions {
   executable: string;
+  /** Diagnostic/test arguments passed to the executable. */
+  args?: string[];
   batchSize?: number;
   threads?: number;
   timeoutMs?: number;
   /** Development instrumentation for adapter and Rust process metrics. */
   onMetrics?: (metrics: RustScanMetrics, runtime: RustRuntimeStats | null) => void;
+}
+
+export interface RustScanDiagnostics {
+  /** True after a valid scan_started event. */
+  started: boolean;
+  /** Number of normalized entries retained by the integration adapter. */
+  entries: number;
+  /** True for malformed or incompatible protocol events. */
+  protocolError: boolean;
+  error: string | null;
+}
+
+export interface RustScanHandle extends ScanHandle {
+  diagnostics(): RustScanDiagnostics;
 }
 
 interface RunningTotals {
@@ -84,13 +101,18 @@ function snapshotFrom(
 }
 
 /**
- * Development-only adapter from the Rust NDJSON scanner to the existing
- * ScanSnapshot interface. It does not replace the TypeScript scanner.
+ * Adapter from the Rust NDJSON scanner to the existing ScanSnapshot interface.
+ * The fallback orchestrator decides whether to use this result or restart with
+ * the TypeScript scanner.
  */
-export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot) => void, options: RustScanOptions): ScanHandle {
+export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot) => void, options: RustScanOptions): RustScanHandle {
   if (process.platform !== "win32") throw new Error("the Rust scanner is only available on Windows");
   let cancelled = false;
   let scanner: RustScannerHandle | null = null;
+  let started = false;
+  let protocolError = false;
+  let failure: string | null = null;
+  let entryCount = 0;
   const items = emptyItems();
   const issues: RustIssue[] = [];
   const running: RunningTotals = { sizes: emptySizes(), measured: 0 };
@@ -124,7 +146,11 @@ export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot)
         type: "scan_request",
         schemaVersion: "1.0",
         requestId: randomUUID(),
-        roots: layout.roots.map((root) => ({ path: root.path, category: root.category })),
+        roots: layout.roots.map((root) => ({
+          path: root.path,
+          category: root.category,
+          ...(root.hidden ? { hiddenCategory: root.hidden } : {}),
+        })),
         skipPaths,
         foreignPaths: [],
         volume,
@@ -137,11 +163,14 @@ export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot)
       onUpdate(snapshotFrom(items, issues, volume, "scanning", "", undefined, undefined, false, running));
       scanner = launchRustScanner(request, {
         executable: options.executable,
+        args: options.args,
         timeoutMs: options.timeoutMs,
         retainEntries: false,
         onEvent: (event) => {
           const value = event as { type?: string; entries?: unknown; root?: unknown; path?: unknown };
-          if (value.type === "entries_batch" && Array.isArray(value.entries)) {
+          if (value.type === "scan_started") {
+            started = true;
+          } else if (value.type === "entries_batch" && Array.isArray(value.entries)) {
             for (const valueEntry of value.entries) {
               if (!valueEntry || typeof valueEntry !== "object") continue;
               const entry = valueEntry as RustEntry;
@@ -152,6 +181,7 @@ export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot)
                 dir: entry.type === "directory",
                 kind: itemKind(entry.type),
               });
+              entryCount++;
               running.sizes[entry.category] += entry.logicalBytes;
               running.measured += entry.logicalBytes;
             }
@@ -180,6 +210,8 @@ export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot)
       return final;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      failure = message;
+      protocolError = error instanceof RustProtocolError;
       const failed = snapshotFrom(items, issues, volume, "failed", "", message, undefined, true, running);
       onUpdate(failed);
       return failed;
@@ -189,6 +221,9 @@ export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot)
     cancel() {
       cancelled = true;
       scanner?.cancel();
+    },
+    diagnostics() {
+      return { started, entries: entryCount, protocolError, error: failure };
     },
     done,
   };

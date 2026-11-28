@@ -47,6 +47,23 @@ rustTest("converts a Rust scan into a complete ScanSnapshot", async () => {
   expect(runtimePeak).toBeGreaterThan(0);
 });
 
+rustTest("maps hidden dot folders to the layout hidden category", async () => {
+  root = await fsp.mkdtemp(join(tmpdir(), "fix-storage-rust-hidden-"));
+  await fsp.mkdir(join(root, ".hidden"));
+  await fsp.writeFile(join(root, ".hidden", "a.bin"), Buffer.alloc(100, 7));
+  await fsp.writeFile(join(root, "visible.bin"), Buffer.alloc(200, 7));
+  const drive = { ...demoDrives()[0], mount: root, capacity: 1_000_000_000, freeSpace: 900_000_000 };
+  const layout = {
+    ...demoLayout(drive),
+    roots: [{ path: root, category: "documents" as const, hidden: "developer" as const }],
+  };
+  const scan = await startRustScan(layout, () => {}, { executable }).done;
+  expect(scan.phase).toBe("completed");
+  expect(scan.sizes.documents).toBe(200);
+  expect(scan.sizes.developer).toBe(100);
+  expect(scan.items.developer[0]?.path).toContain(".hidden");
+});
+
 rustTest("propagates Rust cancellation into the ScanSnapshot phase", async () => {
   root = await fsp.mkdtemp(join(tmpdir(), "fix-storage-rust-cancel-"));
   await fsp.writeFile(join(root, "a.bin"), Buffer.alloc(100, 7));
