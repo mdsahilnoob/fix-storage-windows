@@ -16,7 +16,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Possible duplicate-file candidates grouped by name and byte size; contents are never read or hashed.
 - Native Explorer open/reveal integration without shell-interpolated filenames.
 - Interactive Ink/React terminal UI with drive selection, category browsing, culprit discovery, filtering, recommendations and refresh.
-- `--plain`, `--json`, `--drives`, `--drive`, `--demo` and `--help` analysis modes.
+- `--plain`, `--json`, `--drives`, `--drive`, `--demo`, `--scanner` and `--help` analysis modes.
+- Bundled Windows x64 Rust scanner used by default, with one-time automatic TypeScript fallback and engine/fallback metadata in JSON and the terminal UI.
 
 ### Removed
 
@@ -35,6 +36,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The archived native Recycle Bin bridge is excluded from runtime paths and the published package.
 - The Windows UI uses Ink because Pixel 0.3.1 has no Windows runtime.
 - Supported Node.js versions are 22, 24 and 26.
+- Windows x64 selects Rust by default; TypeScript remains the fallback and explicit override. Incomplete Rust results are never merged into a fallback scan.
 
 ### Original project history
 

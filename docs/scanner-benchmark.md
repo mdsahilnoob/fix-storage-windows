@@ -1,5 +1,9 @@
 # Scanner benchmark baseline
 
+This is the historical TypeScript reference baseline. Windows x64 now defaults
+to the Rust scanner; current Rust and fallback results are in
+[scanner-rust.md](scanner-rust.md).
+
 Command:
 
 ```powershell

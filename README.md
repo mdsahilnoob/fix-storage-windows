@@ -23,6 +23,21 @@ Cleanup recommendations are informational only. You decide whether to act on the
 
 The native Recycle Bin bridge from earlier development is archived source only. It is not reached by v1 runtime paths and is not included in the published package.
 
+## Scanner selection
+
+On Windows 10/11 x64, the bundled **Rust scanner** is the default. It performs filesystem enumeration and measurement only. TypeScript remains responsible for the CLI, terminal UI, categories, classification, recommendations and reports.
+
+If the Rust executable is missing, cannot start, crashes after partial results, or emits malformed/incompatible protocol data, the application discards incomplete Rust progress and runs one fresh TypeScript scan. Partial Rust and TypeScript results are never merged.
+
+```powershell
+fix-storage                       # Rust by default on Windows x64
+fix-storage --scanner typescript  # force TypeScript
+fix-storage --scanner rust        # force Rust for diagnostics
+fix-storage --scanner auto        # explicit default policy
+```
+
+Linux and macOS remain TypeScript-only. The bundled scanner path and fallback state are shown in the UI and in JSON `scanner` metadata.
+
 ## Install from source (PowerShell)
 
 ```powershell
@@ -53,6 +68,8 @@ fix-storage --drives --json    # machine-readable volume report
 fix-storage --drive C:\        # select by drive path
 fix-storage --drive 2          # select the second reported drive
 fix-storage --plain --drive "D:\Games"
+fix-storage --scanner typescript --json
+fix-storage --scanner rust --plain
 ```
 
 Cleanup-related options such as `--clean`, `--delete`, `--recycle`, `--apply`, `--execute`, and `--dry-run` are rejected with an explanation. They are never passed to any native backend.
@@ -104,7 +121,7 @@ Windows access timestamps are not treated as last-opened dates. The interface di
 - [Compatibility audit](docs/windows-compatibility.md)
 - [Scanner contract](docs/scanner-contract.md)
 - [Scanner benchmark baseline](docs/scanner-benchmark.md)
-- [Rust scanner prototype](docs/scanner-rust.md)
+- [Rust scanner, fallback and binary delivery](docs/scanner-rust.md)
 - [Progress and implementation status](docs/windows-progress.md)
 - [Changelog](CHANGELOG.md)
 

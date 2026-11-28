@@ -1,6 +1,6 @@
 # Windows port progress
 
-This document tracks implementation status. It is not a verification report. No tests, builds, benchmarks, cleanup experiments, or automated verification were run during the read-only v1 freeze.
+This document tracks implementation status. It is not a verification report. The read-only v1 freeze did not run tests or benchmarks; later phases added the test, build, scanner, compatibility and packaging checks recorded in the scanner documentation.
 
 ## Repository audit
 
@@ -30,6 +30,19 @@ This document tracks implementation status. It is not a verification report. No 
 - [x] Possible duplicate-candidate grouping by name and byte size.
 - [x] JSON, plain-text and Ink terminal reports.
 - [x] Explorer reveal.
+
+## Phase 12 scanner migration
+
+- [x] Rust-first selection on Windows x64 with bundled executable.
+- [x] Explicit `auto`, `typescript` and `rust` selections.
+- [x] One-time TypeScript fallback for missing, invalid, crashed, partial or incompatible Rust runs.
+- [x] Cancellation preserved without fallback.
+- [x] Engine/fallback metadata in the UI, plain text and JSON.
+- [x] Bundled binary manifest, SHA-256, PE architecture and version verification.
+- [x] GNU and MSVC CI build matrix; release workflow bundles the GNU executable.
+- [x] Default Rust CLI scans validated on Node.js 22, 24 and 26.
+- [x] Real CLI fallback from invalid Rust executable to TypeScript validated.
+- [ ] Clean Windows 10/11 VM, MSVC runtime, real volume mounts and full interactive Rust session still require validation.
 
 ## Archived non-v1 work
 

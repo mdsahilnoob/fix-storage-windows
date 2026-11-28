@@ -1,6 +1,6 @@
 # Scanner contract v1.0
 
-This document defines the normalized result contract for the Windows storage scanner. The current TypeScript scanner is the reference implementation. A replacement scanner must produce the same normalized result for the same corpus, independent of traversal order or implementation language.
+This document defines the normalized result contract for the Windows storage scanner. Windows x64 now uses the Rust scanner by default, with the TypeScript scanner as the unchanged fallback and reference implementation. Both engines must produce the same normalized result for the same corpus, independent of traversal order or implementation language.
 
 ## Path identity
 

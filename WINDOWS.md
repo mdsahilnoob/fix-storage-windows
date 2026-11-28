@@ -11,6 +11,7 @@ fix-storage v1 is **READ-ONLY**. It analyzes storage, estimates potential cleanu
 - CIM-based drive and volume discovery.
 - Drive letters, folder-mounted volumes, volume GUIDs and volume types.
 - Disk-capacity, used and available reporting.
+- Rust filesystem scanning by default on Windows x64, with a bundled executable and automatic one-time TypeScript fallback.
 - Recursive directory scanning with progress and cancellation.
 - Unicode and long-path handling for inspected paths.
 - Permission-denied and unreadable-path reporting.
@@ -41,6 +42,7 @@ The earlier Recycle Bin native bridge remains in the repository as archived sour
 - Windows 10 or Windows 11, x64
 - Node.js 22 or newer, including npm
 - Windows PowerShell 5.1 (`powershell.exe`) for read-only CIM volume discovery
+- No Rust toolchain is required for normal installation; the x64 scanner is bundled
 - Windows Terminal, PowerShell, PowerShell 7, or Windows Console
 
 ## Installation and setup
@@ -78,7 +80,12 @@ fix-storage --plain
 fix-storage --json
 fix-storage --drives
 fix-storage --drive C:\
+fix-storage --scanner auto
+fix-storage --scanner typescript
+fix-storage --scanner rust
 ```
+
+`--scanner auto` is the default. On Windows x64 it selects the bundled Rust executable; if that executable is unavailable or fails, one fresh TypeScript scan runs. `--scanner typescript` forces TypeScript. `--scanner rust` forces Rust for diagnostics and still falls back through the same state machine. `--scanner-rust-path` is a diagnostic override.
 
 Cleanup-implying options are rejected before any application module is loaded:
 
@@ -92,6 +99,8 @@ They print an explanation that automated cleanup is not supported in v1.
 ## Scan states and accounting
 
 A scan is `scanning`, `completed`, `cancelled` or `failed`. Cancelled and failed scans preserve partial measurements, report remaining unmeasured bytes separately, and do not add those bytes to System data. Complete-category recommendations require a `completed` scan.
+
+When Rust fails, its partial snapshot is discarded and a fresh TypeScript scan starts at most once. Cancellation never starts a fallback. If both engines fail, both errors are reported and the scan remains `failed`. JSON reports include `scanner.requested`, `scanner.engine`, `scanner.fallback`, and `scanner.notice`.
 
 `movedToRecycleBinBytes` and reclaimed-byte accounting have been removed from v1. Reports and the UI show:
 
@@ -111,6 +120,10 @@ Confirm `powershell.exe` is available and CIM/WMI services are working. A restri
 ### The interactive UI does not start
 
 Build first and use a real terminal. Use `node bin/fix-storage.cjs --plain` for noninteractive analysis.
+
+### Rust scanner falls back to TypeScript
+
+The application reports the fallback reason and continues with a fresh TypeScript scan. This is expected if the bundled executable is missing, blocked by policy, fails to start, or emits incompatible protocol data. Partial Rust results are not merged. Use `--scanner typescript` to skip the Rust attempt, or `--scanner rust --scanner-rust-path <path>` to diagnose a specific executable.
 
 ### Permission errors during scanning
 

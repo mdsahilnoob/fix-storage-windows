@@ -14,7 +14,7 @@ The port retains the original category model, `Drive`/`Layout`/`ScanSnapshot` st
 | Paths | callers use platform-aware comparisons | `windows/paths.ts` |
 | Volumes | `core/drives.ts` | `windows/drives.ts`, `windows/powershell.ts` |
 | Layout | `core/layout.ts` | `windows/layout.ts` |
-| Measurement | `core/scan.ts`, `core/browse.ts` | `windows/scan.ts` |
+| Measurement | `core/scanner-fallback.ts`, `core/scan.ts`, `core/browse.ts` | `core/rust-scan.ts`, `core/rust-scanner.ts`, `windows/scan.ts` |
 | Metadata | `usage()` | `windows/metadata.ts` |
 | Review policy | `reviewRestriction()` and `core/clean.ts` | `windows/permissions.ts`, `windows/paths.ts` |
 | Recommendations | `core/recommendations.ts` | in-memory, read-only |
@@ -37,7 +37,9 @@ Only known cache roots are `caches`; AppData, Packages, Docker, package stores, 
 
 ## Measurement flow
 
-`du()` keeps its Unix signature and delegates to `windowsDu()` on Windows. The Windows walker:
+On Windows x64, `scanner-fallback.ts` resolves the scanner plan and starts the bundled Rust executable by default. Rust enumerates, measures, aggregates and streams bounded NDJSON batches; `rust-scan.ts` converts them into `ScanSnapshot`. If Rust is unavailable, fails before completion, or emits incompatible protocol data, the wrapper discards Rust progress and runs one fresh TypeScript scan. Linux and macOS use the TypeScript scanner directly.
+
+The TypeScript Windows walker remains available as the fallback and explicit override. `du()` keeps its Unix signature and delegates to `windowsDu()` on Windows. The Windows walker:
 
 1. Uses `lstat` to inspect the object itself.
 2. Does not recurse through symbolic-link/junction directories.
@@ -53,11 +55,16 @@ Culprit discovery performs a depth-limited walk and retains only dominant branch
 ## Recommendation flow
 
 ```text
-Ink/CLI input -> Store.rescan -> startScan/listFolder/findCulprit
-  -> classify + sizes -> reviewItem/reviewCategory
+Ink/CLI input -> Store.rescan -> startScanner/listFolder/findCulprit
+  -> Rust ScanSnapshot or TypeScript fallback -> classify + sizes
+  -> reviewItem/reviewCategory
   -> Recommendation { paths, reason, estimatedBytes, duplicateGroups }
   -> UI note / JSON / plain text
 ```
+
+The bundled executable is `bin/rust/fix-storage-scanner-rust.exe` with
+`bin/rust/manifest.json`. `prepack` verifies its architecture, version, size and
+SHA-256; the release workflow rebuilds it before packaging.
 
 `recommendationForItem()` builds item-level recommendations for the selected category. `categoryRecommendation()` builds category-level recommendations only for Apps, Developer, Documents, Caches and Trash; any other category is refused instead of being mapped to Caches. It computes estimates and duplicate groups from the complete measured category while bounding only displayed paths. Category verdicts use the neutral `review` state, not `unused`. `duplicateCandidates()` groups same-name, same-size files as possible duplicates using in-memory scan data. File contents are never read, hashed or compared.
 

@@ -1,356 +1,340 @@
-# Rust scanner prototype
+# Rust scanner and TypeScript fallback
 
 ## Status
 
-This is a read-only Windows x64 prototype. TypeScript remains the production
-scanner and the default. Rust requires explicit development selection and an
-absolute executable path:
+Windows 10/11 x64 now uses the bundled Rust scanner by default. TypeScript
+remains the fallback and the explicit override. The application layer is still
+TypeScript: CLI, Ink terminal UI, application state, categories, classification,
+recommendations, JSON reporting, and plain-text reporting.
 
-```powershell
-fix-storage --scanner rust --scanner-rust-path C:\path\to\fix-storage-scanner-rust.exe
+The bundled executable is:
+
+```text
+bin/rust/fix-storage-scanner-rust.exe
+bin/rust/manifest.json
 ```
 
-There is no automatic file-count threshold or engine switching. Linux and macOS
-continue to use TypeScript. The Rust path is not part of the published npm
-package and is not production-enabled.
+Normal installation does not require a Rust toolchain and does not download a
+binary at runtime.
 
-Phase 10 added canonical entry accumulation, runtime/worker metrics, randomized
-benchmarks, real ACL/reparse/concurrency checks, a native-enumeration comparison,
-and binary/package validation. Remaining gaps are listed at the end.
+## Selection policy
 
-## Build environment
+| Situation | Engine |
+| --- | --- |
+| Windows x64, bundled executable present, no override | Rust |
+| Windows x64, bundled executable missing | TypeScript, `rust-unavailable` fallback notice |
+| Windows x64, `--scanner typescript` | TypeScript, selected manually |
+| Windows x64, `--scanner rust` | Rust if available; otherwise one TypeScript fallback |
+| Linux or macOS | TypeScript |
+| macOS/Linux with explicit `--scanner rust` | Rejected; Rust is Windows x64 only |
+| `--demo` | TypeScript demo data; explicit Rust is rejected |
 
-- Windows 11 x64, build 26300
-- Intel Core i7-1255U, 10 cores / 12 logical processors
-- SAMSUNG MZVL2512HCJQ-00BL2 NVMe SSD
-- Rust `1.100.1`, GNU Windows target `x86_64-pc-windows-gnu`
-- Rust toolchain installed in a temporary toolchain directory, not in the repo
-- Visual Studio 2022 Community is installed, but its C++/MSVC build tools are not
-- The test process is not elevated
+There is no file-count threshold and no automatic engine switching based on
+workload size.
 
-Build and test commands:
+Supported forms:
 
 ```powershell
-cargo build --release
-cargo test
-cargo fmt -- --check
+fix-storage                       # auto: Rust-first on Windows x64
+fix-storage --scanner auto
+fix-storage --scanner typescript
+fix-storage --scanner rust
+fix-storage --scanner rust --scanner-rust-path C:\diagnostic\scanner.exe
 ```
 
-The local binary is `scanner-rust/target/release/fix-storage-scanner-rust.exe`.
-`scanner-rust/target/` is ignored by Git.
+`FIX_STORAGE_RUST_SCANNER` remains a diagnostic environment override.
 
-## Architecture
+## Rust-first execution path
 
-- `src/main.rs`: standalone CLI, NDJSON protocol, cancellation reader, version.
-- `src/protocol.rs`: versioned request/result types, bounded event writer.
-- `src/scanner.rs`: scan state, phases, summaries, event batches.
-- `src/traversal.rs`: recursive directory aggregation, boundary filtering,
-  bounded workers, queue/worker metrics.
-- `src/metadata.rs`: logical size and file/directory/reparse classification.
-- `src/errors.rs`: permission/I/O issue construction.
-- `src/windows/enumeration.rs`: read-only standard-library wrappers and extended
-  paths.
-- `src/windows/native.rs`: `FindFirstFileExW` / `FindNextFileW` enumeration with
-  `FIND_FIRST_EX_LARGE_FETCH`, attributes, sizes, and reparse detection.
-- `src/windows/reparse.rs`: reparse attribute and reparse file-type detection.
-- `src/windows/paths.rs`: normalized/comparison paths and long-path conversion.
-- `src/windows/volume.rs`: request volume validation.
+1. Resolve the scanner plan with `resolveScannerPlan`.
+2. Use the explicit path, environment override, or bundled executable.
+3. Start `startRustScan`, which converts NDJSON batches into the existing
+   `ScanSnapshot` contract.
+4. If Rust completes validly, return its snapshot.
+5. If Rust fails, classify the failure and start one fresh TypeScript scan.
+6. Never merge Rust and TypeScript entries, bytes, errors, or categories.
 
-The scanner uses native enumeration and bounded standard-library threads. It
-does not use jwalk or Rayon. No filesystem mutation API is used.
+## Fallback state machine
 
-Rust emits directory aggregates for nested directories, matching the existing
-TypeScript `ScanSnapshot` contract. A flat directory with 10,000 files has
-10,000 file entries; a tree with 100 child directories has about 100 directory
-aggregate entries plus loose files.
+| Case | Behavior | Metadata reason |
+| --- | --- | --- |
+| A. Rust executable unavailable | Select TypeScript before starting Rust | `rust-unavailable` |
+| B. Rust fails before `scan_started` | Start fresh TypeScript | `rust-start-failed` |
+| C. Rust fails after partial batches | Discard Rust snapshot, reset UI, start fresh TypeScript | `rust-partial-failure` |
+| D. Malformed/incompatible protocol | Reject Rust result, start fresh TypeScript | `rust-protocol-error` |
+| E. Valid completed Rust result | Use Rust result | no fallback |
+| F. User cancels | Keep cancellation and partial results; never start fallback | no fallback |
+| G. TypeScript fallback fails | Report both Rust and TypeScript errors; phase stays `failed` | combined error |
 
-## Protocol
+Fallback is guarded by a single boolean and can happen at most once per scan.
+There is no retry loop.
 
-Requests are one JSON line on stdin:
+A fallback reset clears Rust entries, sizes, blocked paths, and measured bytes.
+The previous volume information is retained only to keep the normal scanning
+state readable. The reset is emitted before TypeScript starts.
+
+## Snapshot consistency
+
+Both engines produce the existing `ScanSnapshot` contract:
+
+- `scanning`, `completed`, `cancelled`, or `failed`
+- measured bytes and category sizes
+- bounded display items
+- directory aggregates
+- unmeasured bytes
+- blocked/unreadable paths
+- volume capacity, used, and available bytes
+- layout hidden-category overrides for dot-prefixed children
+
+No partial Rust snapshot is merged with TypeScript. Rust failures do not become
+successful scans. Cancellation is not converted into a fallback.
+
+Hidden dot-folder classification now matches the existing `Layout.Root.hidden`
+behavior. A home-directory comparison produced Rust 59.029 GB Developer /
+217.523 GB Documents and TypeScript 59.030 GB Developer / 217.552 GB Documents,
+with measured totals of 276.552 GB and 276.582 GB respectively. A full `C:`
+comparison after the fix produced Rust 72.89 GB Developer / 24.32 GB Documents
+and TypeScript 72.88 GB / 24.31 GB. The remaining full-volume measured-total and
+blocked-path differences are listed as an accounting blocker.
+
+## UI and CLI metadata
+
+The terminal UI prefixes the status line with the active engine:
+
+- `Rust scanner — Windows x64`
+- `TypeScript scanner — fallback active`
+- `TypeScript scanner — selected manually`
+- `TypeScript scanner — platform fallback`
+- `TypeScript scanner — demo`
+
+Fallback reasons appear in the existing note line. JSON reports add:
 
 ```json
 {
-  "type": "scan_request",
-  "schemaVersion": "1.0",
-  "requestId": "request-1",
-  "roots": [{ "path": "C:\\corpus", "category": "documents" }],
-  "skipPaths": [],
-  "foreignPaths": [],
-  "volume": {
-    "id": "volume-id",
-    "mount": "C:\\",
-    "totalBytes": 510000000000,
-    "usedBytes": 469000000000,
-    "availableBytes": 40500000000
-  },
-  "options": { "batchSize": 200, "threads": 6, "collectEntries": true }
+  "scanner": {
+    "requested": "auto",
+    "engine": "rust",
+    "executable": "C:\\...\\bin\\rust\\fix-storage-scanner-rust.exe",
+    "bundled": true,
+    "fallback": null,
+    "notice": null,
+    "error": null
+  }
 }
 ```
 
-Cancellation is a second line:
+Plain-text reports include a `Scanner:` line. A failed fallback exits with code
+1 while still printing partial diagnostic output.
 
-```json
-{ "type": "cancel", "schemaVersion": "1.0", "requestId": "request-1" }
-```
+## Tests
 
-Events are newline-delimited JSON on stdout: `scan_started`, `progress`,
-`entries_batch`, `scan_warning`, `scan_error`, `scan_completed`,
-`scan_cancelled`, and `scan_failed`. Entries are emitted in bounded batches.
-`collectEntries: false` keeps the full Rust entry list out of memory; report mode
-retains entries because the normalized report requires them.
-
-The terminal event includes runtime metrics: peak RSS, user/system CPU, maximum
-directories submitted to one worker batch, maximum concurrently active workers,
-and the configured worker limit.
-
-The scanner exits with code `3` if cancellation does not finish within five
-seconds. An abruptly terminated process is treated by the caller as an uncertain
-failed scan, never as success.
-
-`--report` is a standalone reporting mode used for differential testing and
-benchmarks. `--version` prints the package version.
-
-## Tests and parity
-
-- TypeScript suite: **62 passed, 0 failed** across 8 files.
-- Rust suite: **9 passed, 0 failed**.
-- `npm run check:readonly`: passed for **75 source and compiled files**.
+- TypeScript suite: **82 passed, 0 failed** across 9 files.
+- Rust suite: **10 passed, 0 failed**.
+- Read-only check: passed for **77 source and compiled files**.
 - Rust formatting: `cargo fmt -- --check` passed.
 
-The Rust tests cover traversal and directory aggregation, logical file sizes and
-zero-byte omission, nested-root precedence, skip/foreign boundaries,
-cancellation and unmeasured separation, missing-root errors, Unicode paths,
-long paths with extended I/O, bounded batches and protocol terminal events, and
-junction/reparse classification without traversal.
+Fallback tests use fake executable processes and cover:
 
-Differential comparison passed on the project source corpus, a Unicode fixture,
-a junction fixture, and a missing-root fixture. The randomized benchmark also
-checks normalized entries, measured bytes, and measured category bytes against
-TypeScript; the adapter and standalone Rust report matched for the tested
-10,000-entry flat corpus.
+- Rust default on supported Windows x64.
+- TypeScript fallback when the executable is missing.
+- Invalid Rust binary.
+- Failure before `scan_started`.
+- Crash after partial entries.
+- Malformed NDJSON.
+- Invalid schema version.
+- Cancellation without fallback.
+- Fallback exactly once.
+- No Rust entries after fallback.
+- Both engines failing with both errors reported.
+- Explicit TypeScript selection.
+- Explicit Rust selection.
+- JSON/plain engine and fallback metadata.
 
-`system` category bytes include filesystem-wide unmeasured space. Sequential
-scans can see different free-space values, so the parity check compares measured
-categories and entries exactly and exposes the system delta separately.
+Application smoke checks also verify the bundled Rust executable is selected by
+`auto` and that JSON/plain reporting remains intact.
 
-## Performance
+## Performance evidence
 
-Randomized implementation order, ten repetitions per shape. Values are median /
-p95 / variance in ms / ms / ms². Rust standalone includes process startup and a
-complete normalized report; the adapter includes process startup and NDJSON
-streaming.
-
-### Small and directory-heavy shapes
-
-| Shape | Files | Entries | TS c1 | TS c6 | Rust standalone | Rust adapter |
-| --- | ---: | ---: | --- | --- | --- | --- |
-| flat-1000 (one subdirectory) | 1,000 | ~1 | 61.34 / 83.20 / 477.36 | 54.35 / 77.67 / 166.50 | 15.40 / 20.20 / 8.84 | 38.19 / 48.60 / 47.68 |
-| nested-20x20 | 400 | ~20 | 36.50 / 51.57 / 85.56 | 19.82 / 27.68 / 15.64 | 17.57 / 21.54 / 10.45 | 40.80 / 44.41 / 39.92 |
-| mixed-10x50 | 500 | ~10 | 39.51 / 55.59 / 189.24 | 24.99 / 26.91 / 3.92 | 16.06 / 23.76 / 14.80 | 37.43 / 50.72 / 41.97 |
-| large-100x100 | 10,000 | ~100 | 657.07 / 780.61 / 7,419.65 | 545.15 / 640.49 / 3,254.39 | 28.95 / 34.52 / 11.45 | 50.26 / 55.27 / 63.92 |
-
-The adapter's extra process/stream overhead is visible on tiny workloads; Rust
-standalone is faster than TypeScript on these shapes. On the 10,000-file
-directory-heavy case the adapter was about **10.8x** faster than TypeScript c6.
+Randomized order, ten repetitions. Values are median / p95 / variance in ms / ms /
+ms².
 
 ### 10,000-entry flat directory
 
 | Implementation | Median | p95 | Variance |
 | --- | ---: | ---: | ---: |
-| TypeScript c1 | 4,227.47 ms | 4,691.62 ms | 126,496.65 |
-| TypeScript c6 | 4,108.83 ms | 4,193.58 ms | 266,543.92 |
-| Rust standalone report | 297.56 ms | 331.46 ms | 508.65 |
-| Rust through adapter | 160.17 ms | 183.31 ms | 309.56 |
+| TypeScript c1 | 4,227.47 | 4,691.62 | 126,496.65 |
+| TypeScript c6 | 4,108.83 | 4,193.58 | 266,543.92 |
+| Rust standalone report | 297.56 | 331.46 | 508.65 |
+| Rust through adapter | 160.17 | 183.31 | 309.56 |
 
-The adapter was about **25.7x** faster than TypeScript c6 and the standalone
-report about **13.8x** faster. The adapter is faster here because it streams
-entries instead of producing the full pretty JSON report.
+The adapter was about **25.7x** faster than TypeScript c6.
 
 ### 100,000 files in 100 directories
 
+This produces about 100 directory aggregate entries.
+
 | Implementation | Median | p95 | Variance |
 | --- | ---: | ---: | ---: |
-| TypeScript c1 | 11,075.70 ms | 11,797.36 ms | 1,035,301.00 |
-| TypeScript c6 | 8,801.51 ms | 10,164.55 ms | 1,971,399.42 |
-| Rust standalone report | 96.09 ms | 107.62 ms | 175.52 |
-| Rust through adapter | 112.83 ms | 168.64 ms | 638.92 |
+| TypeScript c1 | 11,075.70 | 11,797.36 | 1,035,301.00 |
+| TypeScript c6 | 8,801.51 | 10,164.55 | 1,971,399.42 |
+| Rust standalone report | 96.09 | 107.62 | 175.52 |
+| Rust through adapter | 112.83 | 168.64 | 638.92 |
 
-Rust standalone was about **91.6x** faster and the adapter about **78.0x** faster
-than TypeScript c6. This workload produces about 100 directory aggregate entries,
-not 100,000 entries.
+Rust standalone was about **91.6x** faster and the adapter about **78.0x**
+faster than TypeScript c6.
 
-### Entry-heavy 100,000 result
-
-A ten-repetition 100,000-entry flat distribution was not completed. Single
-memory-benchmark observations on a 100,000-entry flat corpus were:
-
-- Rust through canonical adapter: 835.15 ms.
-- Retained legacy adapter plus snapshot conversion: 853.12 ms.
-- Earlier 100,000-entry adapter measurement: 1,037.95 ms.
-- Earlier TypeScript complete scan: 36.27 s, but that was an uncontrolled run
-  and is not directly comparable.
-
-The 10,000-entry distribution above and the 100,000-file traversal distribution
-are the reliable performance evidence.
-
-### Native enumeration comparison
+### Native enumeration
 
 Complete recursive traversal of 10,000 files in 10 directories, randomized
 method order, ten repetitions:
 
-| Method | Median | p95 | Variance | Equivalent summary |
-| --- | ---: | ---: | ---: | --- |
-| `read_dir` + per-entry metadata | 406.72 ms | 482.45 ms | 2,823.25 | yes |
-| `FindFirstFileExW` with large fetch | 8.84 ms | 11.47 ms | 4.42 | yes |
-| `read_dir` names only (no sizes) | 4.26 ms | 7.14 ms | 1.69 | files/directories only |
+| Method | Median | p95 | Equivalent totals |
+| --- | ---: | ---: | --- |
+| `read_dir` + metadata | 406.72 ms | 482.45 ms | yes |
+| `FindFirstFileExW` with large fetch | 8.84 ms | 11.47 ms | yes |
+| `read_dir` names only | 4.26 ms | 7.14 ms | counts only |
 
-Native enumeration was about **46x** faster than complete standard-library
-traversal while producing identical file, directory, reparse, and byte totals.
-The names-only walker is an enumeration-only baseline; it does not provide
-logical sizes.
-
-This supersedes the earlier flat-directory API probe where native looked slower;
-that probe did not retain equivalent structures or perform a complete traversal.
-The native path should remain the scanner's enumeration implementation.
+Native enumeration remains the scanner's implementation.
 
 ### Memory
 
-Each mode ran in a fresh Bun process. Parent peak RSS is
-`process.resourceUsage().maxRSS`; combined peak is sampled from the Bun process
-and its Rust child every ~50 ms. The combined sampler is coarse and can miss a
-short peak.
+| Corpus | Mode | Parent peak RSS | Sampled combined peak | Rust peak RSS |
+| --- | --- | ---: | ---: | ---: |
+| 10,000 flat | legacy adapter + snapshot | 219.3 MB | 198.7 MB | 7.5 MB |
+| 10,000 flat | canonical accumulator | 205.0 MB | 200.4 MB | 7.5 MB |
+| 100,000 flat | legacy adapter + snapshot | 274.4 MB | 275.2 MB | 32.0 MB |
+| 100,000 flat | canonical accumulator | 253.7 MB | 267.5 MB | 32.0 MB |
 
-| Corpus | Mode | Retained entries | Parent peak RSS | Sampled combined peak | Rust peak RSS |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 10,000 flat | legacy adapter + snapshot | 10,000 + 10,000 | 219,279,360 | 198,713,344 | 7,516,160 |
-| 10,000 flat | canonical accumulator | 10,000 | 204,955,648 | 200,368,128 | 7,532,544 |
-| 100,000 flat | legacy adapter + snapshot | 100,000 + 100,000 | 274,419,712 | 275,234,816 | 31,985,664 |
-| 100,000 flat | canonical accumulator | 100,000 | 253,743,104 | 267,526,144 | 32,014,336 |
+Canonical accumulation reduced 100,000-entry parent peak RSS by about **20.7 MB
+(7.5%)**. Combined peak sampling is at ~50 ms and can undercount.
 
-The canonical path removed the duplicate adapter-level entry list and reduced
-100,000-entry parent peak RSS by about **20.7 MB (7.5%)**. An earlier run showed a
-larger 34.4 MB difference, so the exact saving is workload/GC-sensitive. The
-combined samples differ by about 7.7 MB because sampling is coarse.
+## Node.js and application validation
 
-IPC for 100,000 entries was about 26.76 MB, with a maximum buffered stdout line
-of 115,241 characters. Maximum pending batches was 1. Complete accounting was
-preserved; no entries were truncated.
+Default CLI scans of `C:` completed through the bundled Rust executable with:
 
-A 100,000-file tree with 100 child directories reported:
-`maxQueueDepth = 100`, `maxActiveWorkers = 6`, `workerLimit = 6`, Rust peak RSS
-5,304,320 bytes, and one 100-entry adapter batch. A flat directory reports queue
-depth 0 because no child directories are submitted to the worker pool.
+| Node.js | Phase | Engine | Bundled | Measured | Blocked paths |
+| --- | --- | --- | --- | ---: | ---: |
+| 22.23.5 | completed | rust | yes | 417.37 GB | 759 |
+| 24.14.0 | completed | rust | yes | 417.63 GB | 759 |
+| 26.13.1 | completed | rust | yes | 417.63 GB | 759 |
 
-A 500,000-entry run was not practical on this host: 16 GB RAM with about 2 GB
-free, plus roughly 2 GB of NTFS cluster overhead for 500,000 tiny files. A
-200,000-entry run was started but interrupted; it is not reported as measured.
+Node 22 and Node 26 demo JSON runs also completed through TypeScript, as
+expected. The Ink interactive UI was compiled and the existing demo-state tests
+passed; a full interactive Rust session on a small disposable volume was not
+available on this host.
 
-## Windows compatibility
+A real CLI fallback was exercised with a non-PE file supplied through
+`--scanner rust --scanner-rust-path`, scanning all of `C:`. The Rust child failed
+with `spawn UNKNOWN` before `scan_started`; the application ran one fresh
+TypeScript scan, exited 0, reported `engine: "typescript"`, reason
+`rust-start-failed`, phase `completed`, 389.28 GB measured, and 187 blocked
+paths. That run took 318.73 seconds, showing that a fallback to the slower
+TypeScript scanner is safe but expensive on a full system volume.
 
-Tested in disposable temporary directories. The scanner remained read-only.
+Three timed Rust scans of all of `C:` took **282.95**, **284.18**, and **146.74
+seconds**. The latest run followed the hidden-category fix and completed with
+417.73 GB measured and 759 blocked paths. The TypeScript fallback took 318.73
+seconds and measured 389.28 GB with 187 blocked paths. The full-volume advantage
+therefore ranged from about **1.12x to 2.17x**, far below and much noisier than
+the synthetic 25-78x corpus results. One earlier Rust child consumed about 252
+CPU seconds over 283 seconds of wall clock time; the runs were not isolated from
+other build/benchmark activity.
 
-| Case | Result |
-| --- | --- |
-| Unicode names | Completed; entries preserved. |
-| Extended-length path (>260 chars) | Completed with extended I/O; no path error. |
-| Junction | Created; classified `reparse`; target not traversed twice. |
-| Directory symlink | Created; classified `reparse`; not traversed. |
-| File symlink | Created; classified `reparse`; target not traversed. |
-| ACL-denied directory | `scan_error` reported; scan completed with the directory blocked. |
-| ACL-denied file | Metadata still listed because Windows exposes it from the parent directory enumeration; read-data denial does not block metadata-only scanning. |
-| Concurrent changes | 200 files created and 100 removed during a scan; completed without crash or negative totals. |
-| Cancellation | Adapter observed 200 entries, resolved `cancelled`; request-to-terminal latency about 5.0 ms in the final run (6.98 ms in an earlier run). |
-| Abrupt termination | Rejected as `exited before a valid terminal event`, about 64.3 ms in the final run (72.7 ms earlier). |
-| Actual volume mount point | Not tested; requires administrator elevation and a disposable volume. |
-| Disconnected volume | Not tested; same elevation/volume limitation. |
-| Uncommon reparse tags | Not tested beyond junction and symlinks. |
-| Clean Windows VM | Not tested. |
+After the hidden-dot-folder protocol fix, full-volume category classification
+matched: Rust 72.89 GB Developer / 24.32 GB Documents versus TypeScript 72.88
+GB / 24.31 GB. Non-system categories are now aligned. The remaining measured
+total difference (417.73 vs 389.28 GB) and blocked-path difference (759 vs 187)
+are permission/accounting differences and remain a reconciliation blocker.
+Deep-tree worker scheduling is also still a performance optimization target.
 
 ## Binary distribution
 
-Current GNU-target release binary:
+Bundled GNU-target release:
 
-- Size: **673,769 bytes**
-- SHA-256: `6DFBD59CDD561B719393518794C11018768472DA0F7A1A93E2D151631F6037A5`
+- Path: `bin/rust/fix-storage-scanner-rust.exe`
+- Manifest: `bin/rust/manifest.json`
+- Size: **677,298 bytes**
+- SHA-256: `8AF27B5E4CBFEE9CD3D418CADE734708DAEB88B4176A9203374B8D6A8FB86C8F`
 - Architecture: `coff-x86-64`
-- Startup (`--version`, including PowerShell process launch overhead, 20 runs):
-  median **18.28 ms**, p95 **35.03 ms**
-- Observable DLL imports: `bcryptprimitives.dll`, `KERNEL32.dll`,
-  `msvcrt.dll`, `ntdll.dll`, `PSAPI.DLL`,
-  `api-ms-win-core-synch-l1-2-0.dll`
-- No MinGW-specific runtime DLL reported by `llvm-objdump`
+- Version: `0.1.0`
+- Startup (`--version`, 20 runs including PowerShell launch overhead): median
+  **22.59 ms**, p95 **29.58 ms**
+- Imports: `bcryptprimitives.dll`, `KERNEL32.dll`, `msvcrt.dll`, `ntdll.dll`,
+  `PSAPI.DLL`, `api-ms-win-core-synch-l1-2-0.dll`
+- No MinGW-specific runtime DLL reported
 
-The binary has not been executed on a clean Windows installation without a
-developer toolchain. The local environment has MinGW but no working MSVC C++
-build tools, so only the GNU target was built locally.
+`npm run verify:rust` checks the PE architecture, `--version` output, size, and
+SHA-256 against the manifest. `prepack` runs that verification, so a package
+cannot be built without a valid bundled executable.
 
-CI contains a Windows matrix for `x86_64-pc-windows-gnu` and
-`x86_64-pc-windows-msvc`; each job runs Rust tests, builds the release binary,
-prints SHA-256, and uploads its own artifact. The workflow has not been executed
-because no commit/push was authorized. No release is published.
+CI has GNU and MSVC Windows Rust matrix jobs. The release workflow rebuilds the
+GNU executable, updates the bundled binary and manifest, verifies them, and then
+packs the npm tarball. No binary is downloaded at runtime and no release was
+published during this phase.
+
+The MSVC artifact is built in CI but is not the bundled executable. Clean
+Windows 10/11 VM execution and MSVC runtime behavior remain unvalidated.
 
 ## Packaging
 
 `npm pack --dry-run --ignore-scripts`:
 
-- 44 files
-- Tarball: about 854 KB
-- Unpacked: about 1.14 MB
+- 47 files
+- Tarball: about **1.15 MB**
+- Unpacked: about **1.83 MB**
+- Bundled executable and manifest included under `bin/rust/`
 - `scanner-rust/`, `bench/`, `tools/`, `test/`, and `scripts/` excluded
-- `dist/core/rust-scan.js`, `dist/core/rust-scanner.js`, and
-  `dist/core/scanner-selection.js` included
-- `docs/scanner-rust.md` included
+- Compiled `dist/core` scanner modules included
+- Documentation included
 
-The Rust executable is a CI artifact, not part of the npm package. Do not publish
-a binary until clean-machine validation passes.
+`prepack` runs TypeScript build and `verify:rust`, so a release tarball cannot be
+created with a missing or mismatched bundled scanner.
 
-## Safety
+## Windows compatibility
 
-- `npm run check:readonly` passed for 75 source and compiled files.
-- No deletion, recycle, move, rename, create, truncate, permission, attribute,
-  registry, or Recycle Bin APIs in scanner runtime paths.
-- No shell execution in the Rust scanner.
-- No content reads or hashing.
+Previously validated:
+
+- Unicode names and extended-length paths.
+- Junction, directory symlink, and file symlink exclusion.
+- ACL-denied directory reporting and metadata-only ACL-denied file handling.
+- Concurrent creation/deletion during a scan.
+- Cooperative cancellation and abrupt process termination.
+- Volume boundaries and nested roots in Rust tests.
+
+Still unvalidated:
+
+- Clean Windows 10 x64 and Windows 11 x64 machines.
+- Real volume mount points and disconnected volumes.
+- Uncommon reparse tags beyond junctions and symlinks.
+- Antivirus/EDR blocking behavior for the bundled executable.
+
+## Security
+
+- Scans remain strictly read-only.
+- No deletion, recycling, move, rename, create, truncate, permission, attribute,
+  registry, or Recycle Bin operations in scanner runtime paths.
+- No file-content reads or hashing by either scanner.
 - Reparse entries are reported, not followed.
-- Long-path calls use `\\?\` conversion.
-- ACL denials were applied only to disposable temp fixtures and restored before
-  cleanup.
-- No cleanup mode was introduced.
+- The adapter uses `shell: false`.
+- The Rust child receives only the versioned NDJSON request and cancellation
+  messages.
+- ACL testing is confined to disposable temp fixtures and restored before cleanup.
 
-## Integration status
+## Remaining blockers
 
-- TypeScript owns CLI, UI, categories, classification, recommendations,
-  reporting, and application state.
-- Rust owns enumeration, metadata, traversal, logical-size aggregation, and scan
-  statistics.
-- `startRustScan` converts Rust results into the existing `ScanSnapshot`.
-- The canonical accumulator builds one `items` structure used for progress,
-  cancellation, failed partial state, and the final snapshot.
-- Progress totals are incremental; batches no longer re-sum every retained item.
-- Adapter can stream validated entries with `retainEntries: false`.
-- Cancellation, failure, and abrupt termination are not treated as completed.
-- Plain/JSON failed scans now exit with code 1 while still printing partial
-  diagnostic output.
-- Demo mode rejects Rust selection.
-- Empty or missing scanner paths are rejected before scanning.
-
-Application smoke checks passed for Rust plain/JSON reporting, failed process
-handling, cancellation with partial state, and the TypeScript fallback. CLI demo
-plain/JSON output passed. The full interactive Rust UI was not exercised because
-the host has no small disposable volume; interactive navigation and
-recommendations are covered by the TypeScript demo UI tests.
-
-## Remaining gaps
-
-1. No ten-repetition 100,000-entry flat distribution.
-2. No 200,000- or 500,000-entry memory measurements.
-3. Combined peak RSS is sampled at 50 ms and can undercount.
-4. Queue metrics cover only directories submitted to one worker batch.
-5. MSVC binary and clean Windows VM were not executed locally.
-6. Real volume mount points, disconnected volumes, and uncommon reparse tags were
-   not tested.
-7. The full interactive terminal UI with Rust selected was not exercised.
-8. Adapter startup overhead still makes it slower than standalone Rust on tiny
-   workloads.
-9. No 100,000-entry standalone full-report differential.
-10. CI matrix has not run because no push was authorized.
+1. Clean Windows 10/11 VM validation of the bundled GNU executable.
+2. MSVC bundled-binary decision and runtime validation.
+3. Full interactive Rust UI session on a disposable volume.
+4. Real volume mount points, disconnected volumes, and uncommon reparse tags.
+5. Ten-repetition 100,000-entry flat distribution and 500,000-entry memory run.
+6. Fallback after partial Rust batches on a real filesystem (unit-tested with
+   fake processes, not a real crash mid-volume).
+7. Deep-tree worker scheduling: full-volume Rust time ranged from 146.74 to
+   284.18 seconds, so the advantage over TypeScript is not stable. Nested
+   subtrees are not queued globally.
+8. Full-volume accounting reconciliation: after hidden-category parity, Rust
+   measured 417.73 GB versus 389.28 GB for the TypeScript fallback, with 759
+   versus 187 blocked paths. Non-system categories match; the permission/path
+   accounting difference is not yet explained.
+9. Antivirus/EDR and enterprise application-control behavior.
+10. No commit, push, tag, or publish without explicit approval.
