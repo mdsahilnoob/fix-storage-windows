@@ -36,7 +36,14 @@ fix-storage --scanner rust        # force Rust for diagnostics
 fix-storage --scanner auto        # explicit default policy
 ```
 
-Linux and macOS remain TypeScript-only. The bundled scanner path and fallback state are shown in the UI and in JSON `scanner` metadata.
+The terminal status line tells you which engine ran:
+
+- `Rust scanner — Windows x64`: Rust completed the scan.
+- `TypeScript scanner — fallback active`: Rust was unavailable or failed, and one fresh TypeScript scan ran.
+- `TypeScript scanner — selected manually`: `--scanner typescript` was used.
+- `TypeScript scanner — demo`: synthetic demo data was used.
+
+JSON output includes the same information under `scanner.engine`, `scanner.fallback`, and `scanner.notice`. Linux and macOS remain TypeScript-only. The bundled scanner path and fallback state are shown in the UI and in JSON `scanner` metadata.
 
 ## Quick start (PowerShell)
 
@@ -98,6 +105,42 @@ npm run start                  # build, then open the interactive view
 npm run demo                   # build, then run the synthetic demo
 npm run plain                  # build, then print the plain report
 ```
+
+### Command reference
+
+These commands assume you are in the project directory. After
+`npm install --global .`, omit `node bin/fix-storage.cjs` and use `fix-storage`.
+
+| Command | What it does |
+| --- | --- |
+| `npm install` | Installs Node dependencies. |
+| `npm run build` | Compiles the TypeScript application into `dist/`. |
+| `node bin/fix-storage.cjs` | Opens the interactive read-only UI and scans the default drive (normally `C:`). |
+| `node bin/fix-storage.cjs --drive "C:\"` | Scans `C:` explicitly. |
+| `node bin/fix-storage.cjs --drive 2` | Scans the second drive reported by `--drives`. |
+| `node bin/fix-storage.cjs --drive "D:\Games"` | Scans the drive containing that path. |
+| `node bin/fix-storage.cjs --drives` | Lists mounted drives, capacities, labels, and volumes without access paths. |
+| `node bin/fix-storage.cjs --drives --json` | Lists drives as JSON. |
+| `node bin/fix-storage.cjs --plain` | Prints a text storage report and exits. |
+| `node bin/fix-storage.cjs --plain --drive "C:\"` | Prints a text report for `C:`. |
+| `node bin/fix-storage.cjs --json` | Prints a JSON storage report and exits, including `scanner` metadata. |
+| `node bin/fix-storage.cjs --json --drive "C:\"` | Prints a JSON report for `C:`. |
+| `node bin/fix-storage.cjs --scanner typescript --json` | Forces TypeScript and prints JSON. |
+| `node bin/fix-storage.cjs --scanner rust --plain` | Forces Rust and prints a plain report. |
+| `node bin/fix-storage.cjs --demo` | Runs the synthetic demo; does not scan or modify real files. |
+| `node bin/fix-storage.cjs --scanner auto` | Uses the default policy: bundled Rust on Windows x64, otherwise TypeScript. |
+| `node bin/fix-storage.cjs --scanner rust` | Forces the Rust scanner for diagnostics; falls back to TypeScript if it cannot run. |
+| `node bin/fix-storage.cjs --scanner typescript` | Forces the TypeScript scanner and skips Rust. |
+| `node bin/fix-storage.cjs --scanner-rust-path "C:\path\scanner.exe"` | Uses a specific Rust executable for diagnostics and fallback testing. |
+| `npm install --global .` | Installs the `fix-storage` command for the current user. |
+| `fix-storage` | Runs the globally installed command; remaining options are the same. |
+| `npm run start` | Builds, then opens the interactive view. |
+| `npm run demo` | Builds, then runs the demo. |
+| `npm run plain` | Builds, then prints the plain report. |
+
+A scan is read-only and runs as the normal user. A full `C:` scan can take
+several minutes and may report protected Windows paths as unreadable. Run the
+command again with a different `--drive` value to scan another volume.
 
 Cleanup-related options such as `--clean`, `--delete`, `--recycle`, `--apply`, `--execute`, and `--dry-run` are rejected with an explanation. They are never passed to any native backend.
 
