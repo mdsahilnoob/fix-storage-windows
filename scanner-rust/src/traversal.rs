@@ -3,6 +3,28 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+static MAX_QUEUE_DEPTH: AtomicUsize = AtomicUsize::new(0);
+static MAX_ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
+static WORKER_LIMIT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn reset_worker_metrics() {
+    MAX_QUEUE_DEPTH.store(0, Ordering::Relaxed);
+    MAX_ACTIVE_WORKERS.store(0, Ordering::Relaxed);
+    ACTIVE_WORKERS.store(0, Ordering::Relaxed);
+    WORKER_LIMIT.store(0, Ordering::Relaxed);
+}
+
+/// (maximum directories submitted to one worker batch, maximum concurrently
+/// active workers, configured worker limit) for the most recent scan.
+pub fn worker_metrics() -> (usize, usize, usize) {
+    (
+        MAX_QUEUE_DEPTH.load(Ordering::Relaxed),
+        MAX_ACTIVE_WORKERS.load(Ordering::Relaxed),
+        WORKER_LIMIT.load(Ordering::Relaxed),
+    )
+}
+
 use crate::errors::io_issue;
 use crate::protocol::{ScanIssue, ScanRequest};
 use crate::windows::native::read_entries;
@@ -98,7 +120,10 @@ impl<'a> Traversal<'a> {
             return Vec::new();
         }
         let workers = threads.clamp(1, paths.len());
+        MAX_QUEUE_DEPTH.fetch_max(paths.len(), Ordering::Relaxed);
+        WORKER_LIMIT.fetch_max(workers, Ordering::Relaxed);
         if workers == 1 {
+            MAX_ACTIVE_WORKERS.fetch_max(1, Ordering::Relaxed);
             return paths.iter().map(|path| self.measure_dir(path)).collect();
         }
         let next = AtomicUsize::new(0);
@@ -111,7 +136,10 @@ impl<'a> Traversal<'a> {
                     if index >= paths.len() || self.cancelled() {
                         break;
                     }
+                    let active = ACTIVE_WORKERS.fetch_add(1, Ordering::Relaxed) + 1;
+                    MAX_ACTIVE_WORKERS.fetch_max(active, Ordering::Relaxed);
                     let measured = self.measure_dir(&paths[index]);
+                    ACTIVE_WORKERS.fetch_sub(1, Ordering::Relaxed);
                     if let Ok(mut slots) = results.lock() {
                         slots[index] = Some(measured);
                     }

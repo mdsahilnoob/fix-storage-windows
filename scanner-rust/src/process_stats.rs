@@ -6,6 +6,9 @@ pub struct ProcessStats {
     pub peak_rss_bytes: u64,
     pub cpu_user_ms: f64,
     pub cpu_system_ms: f64,
+    pub max_queue_depth: usize,
+    pub max_active_workers: usize,
+    pub worker_limit: usize,
 }
 
 #[cfg(windows)]
@@ -93,10 +96,15 @@ mod platform {
         } else {
             (0.0, 0.0)
         };
+        let (max_queue_depth, max_active_workers, worker_limit) =
+            crate::traversal::worker_metrics();
         ProcessStats {
             peak_rss_bytes: peak,
             cpu_user_ms: times.0,
             cpu_system_ms: times.1,
+            max_queue_depth,
+            max_active_workers,
+            worker_limit,
         }
     }
 }
@@ -110,6 +118,9 @@ mod platform {
             peak_rss_bytes: 0,
             cpu_user_ms: 0.0,
             cpu_system_ms: 0.0,
+            max_queue_depth: 0,
+            max_active_workers: 0,
+            worker_limit: 0,
         }
     }
 }

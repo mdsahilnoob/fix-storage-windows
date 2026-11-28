@@ -62,6 +62,9 @@ export async function runPlain(args: string[]): Promise<void> {
   const scan = await handle.done;
   if (live) process.stderr.write("\r\x1b[2K");
   process.stdout.write(json ? toJson(scan, layout) : toText(scan, layout, drives.length));
+  // A failed scan is not a successful report, even though partial output is
+  // still printed for diagnosis.
+  if (scan.phase === "failed") process.exitCode = 1;
 }
 
 function driveInfo(drive: Drive) {

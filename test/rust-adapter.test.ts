@@ -59,7 +59,7 @@ process.stdin.on("data", (chunk) => {
   input = input.slice(line + 1);
   emit("scan_started", { rootCount: 1 });
   emit("entries_batch", { entries: [{ displayPath: "C:\\\\fixture\\\\a.bin", pathKey: "c:\\\\fixture\\\\a.bin", type: "file", logicalBytes: 5, category: "documents" }] });
-  emit("scan_completed", { summary: { measuredBytes: 5, unmeasuredBytes: 45, categoryBytes: { documents: 5 }, fileEntries: 1, directoryEntries: 0, errorCount: 0 } });
+  emit("scan_completed", { summary: { measuredBytes: 5, unmeasuredBytes: 45, categoryBytes: { documents: 5 }, fileEntries: 1, directoryEntries: 0, errorCount: 0 }, runtime: { peakRssBytes: 1234, cpuUserMs: 1.5, cpuSystemMs: 0.5 } });
   setTimeout(() => process.exit(0), 10);
 });
 `;
@@ -94,6 +94,25 @@ const abruptChild = `
 process.stdin.on("data", () => { process.exit(0); });
 `;
 
+const hangingChild = `
+let input = "";
+let seq = 0;
+let request;
+function emit(type, extra = {}) {
+  process.stdout.write(JSON.stringify({ schemaVersion: "1.0", requestId: request.requestId, sequence: ++seq, type, ...extra }) + "\\n");
+}
+process.stdin.on("data", (chunk) => {
+  input += chunk.toString();
+  const line = input.indexOf("\\n");
+  if (line < 0 || request) return;
+  request = JSON.parse(input.slice(0, line));
+  input = input.slice(line + 1);
+  emit("scan_started", { rootCount: 1 });
+  emit("entries_batch", { entries: [] });
+});
+setInterval(() => {}, 1000);
+`;
+
 const malformedChild = `
 process.stdout.write("not json\\n");
 process.stdin.resume();
@@ -113,6 +132,33 @@ test("accepts a completed event and bounded entry batch", async () => {
   expect(result.metrics.entries).toBe(1);
   expect(result.metrics.maxBatch).toBe(1);
   expect(result.metrics.maxPendingBatches).toBe(1);
+  expect(result.metrics.bytesTransferred).toBeGreaterThan(0);
+  expect(result.runtime).toEqual({
+    peakRssBytes: 1234,
+    cpuUserMs: 1.5,
+    cpuSystemMs: 0.5,
+    maxQueueDepth: 0,
+    maxActiveWorkers: 0,
+    workerLimit: 0,
+  });
+});
+
+test("rejects an invalid runtime payload", async () => {
+  if (!IS_WINDOWS) return;
+  const script = await fake(completedChild.replace("peakRssBytes: 1234", "peakRssBytes: -1"));
+  const handle = launch(script);
+  await expect(handle.result).rejects.toThrow("runtime.peakRssBytes");
+});
+
+test("can validate streamed entries without retaining a result list", async () => {
+  if (!IS_WINDOWS) return;
+  const script = await fake(completedChild);
+  const handle = launch(script, { executable: process.execPath, retainEntries: false });
+  const result = await handle.result;
+  expect(result.phase).toBe("completed");
+  expect(result.entries).toHaveLength(0);
+  expect(result.metrics.entries).toBe(1);
+  expect(result.summary.measuredBytes).toBe(5);
 });
 
 test("supports cooperative cancellation and returns cancelled with partial state", async () => {
@@ -131,6 +177,14 @@ test("rejects abrupt child termination instead of treating it as success", async
   if (!IS_WINDOWS) return;
   const script = await fake(abruptChild);
   const handle = launch(script);
+  await expect(handle.result).rejects.toThrow("exited");
+});
+
+test("explicit kill rejects instead of resolving a partial scan as success", async () => {
+  if (!IS_WINDOWS) return;
+  const script = await fake(hangingChild);
+  const handle = launch(script);
+  setTimeout(() => handle.kill(), 50);
   await expect(handle.result).rejects.toThrow("exited");
 });
 

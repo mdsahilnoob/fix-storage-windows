@@ -10,7 +10,7 @@ use crate::process_stats;
 use crate::protocol::{
     summary_value, Entry, EventSink, ScanIssue, ScanRequest, ScanResult, ScanSummary, Volume,
 };
-use crate::traversal::Traversal;
+use crate::traversal::{reset_worker_metrics, Traversal};
 use crate::windows::enumeration::symlink_metadata;
 use crate::windows::native::read_entries;
 use crate::windows::paths::{display_path, normalize_path};
@@ -166,6 +166,7 @@ pub fn scan(
     sink: &mut dyn EventSink,
     cancel: &AtomicBool,
 ) -> io::Result<ScanResult> {
+    reset_worker_metrics();
     let batch_size = request.options.batch_size.clamp(1, 1_000);
     let mut state = State::new(request.volume.clone(), request.options.collect_entries);
     sink.emit(

@@ -7,6 +7,8 @@ import {
   launchRustScanner,
   type RustEntry,
   type RustIssue,
+  type RustRuntimeStats,
+  type RustScanMetrics,
   type RustScanRequest,
   type RustScannerHandle,
 } from "./rust-scanner";
@@ -16,6 +18,13 @@ export interface RustScanOptions {
   batchSize?: number;
   threads?: number;
   timeoutMs?: number;
+  /** Development instrumentation for adapter and Rust process metrics. */
+  onMetrics?: (metrics: RustScanMetrics, runtime: RustRuntimeStats | null) => void;
+}
+
+interface RunningTotals {
+  sizes: Record<CategoryId, number>;
+  measured: number;
 }
 
 function emptyItems(): Record<CategoryId, Item[]> {
@@ -37,32 +46,28 @@ function itemKind(type: string): ItemKind {
 }
 
 function snapshotFrom(
-  entries: RustEntry[],
+  items: Record<CategoryId, Item[]>,
   errors: RustIssue[],
   volume: { totalBytes: number; usedBytes: number; availableBytes: number },
   phase: ScanPhase,
   current = "",
   error?: string,
   totals?: { measuredBytes: number; categoryBytes: Record<string, number> },
+  sort = false,
+  running?: RunningTotals,
 ): ScanSnapshot {
-  const items = emptyItems();
+  if (sort) for (const list of Object.values(items)) list.sort((left, right) => right.size - left.size);
   const sizes = emptySizes();
-  for (const entry of entries) {
-    if (!CATEGORIES.some((category) => category.id === entry.category)) continue;
-    const item: Item = {
-      path: entry.displayPath,
-      size: entry.logicalBytes,
-      dir: entry.type === "directory",
-      kind: itemKind(entry.type),
-    };
-    items[entry.category].push(item);
-    sizes[entry.category] += entry.logicalBytes;
-  }
-  for (const list of Object.values(items)) list.sort((left, right) => right.size - left.size);
   if (totals) {
     for (const category of CATEGORIES) sizes[category.id] = totals.categoryBytes[category.id] ?? 0;
+  } else if (running) {
+    for (const category of CATEGORIES) sizes[category.id] = running.sizes[category.id];
+  } else {
+    for (const category of CATEGORIES) {
+      sizes[category.id] = items[category.id].reduce((total, item) => total + item.size, 0);
+    }
   }
-  const measured = totals?.measuredBytes ?? entries.reduce((total, entry) => total + entry.logicalBytes, 0);
+  const measured = totals?.measuredBytes ?? running?.measured ?? CATEGORIES.reduce((total, category) => total + sizes[category.id], 0);
   const snapshot: ScanSnapshot = {
     phase,
     total: volume.totalBytes,
@@ -86,8 +91,9 @@ export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot)
   if (process.platform !== "win32") throw new Error("the Rust scanner is only available on Windows");
   let cancelled = false;
   let scanner: RustScannerHandle | null = null;
-  const entries: RustEntry[] = [];
+  const items = emptyItems();
   const issues: RustIssue[] = [];
+  const running: RunningTotals = { sizes: emptySizes(), measured: 0 };
   let current = "";
   let volume = {
     id: layout.drive.id,
@@ -107,7 +113,7 @@ export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot)
         availableBytes: space.available,
       };
       if (cancelled) {
-        const snapshot = snapshotFrom([], [], volume, "cancelled");
+        const snapshot = snapshotFrom(emptyItems(), [], volume, "cancelled");
         onUpdate(snapshot);
         return snapshot;
       }
@@ -128,17 +134,28 @@ export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot)
           collectEntries: true,
         },
       };
-      onUpdate(snapshotFrom(entries, issues, volume, "scanning"));
+      onUpdate(snapshotFrom(items, issues, volume, "scanning", "", undefined, undefined, false, running));
       scanner = launchRustScanner(request, {
         executable: options.executable,
         timeoutMs: options.timeoutMs,
+        retainEntries: false,
         onEvent: (event) => {
           const value = event as { type?: string; entries?: unknown; root?: unknown; path?: unknown };
           if (value.type === "entries_batch" && Array.isArray(value.entries)) {
-            for (const entry of value.entries) {
-              if (entry && typeof entry === "object") entries.push(entry as RustEntry);
+            for (const valueEntry of value.entries) {
+              if (!valueEntry || typeof valueEntry !== "object") continue;
+              const entry = valueEntry as RustEntry;
+              if (!CATEGORIES.some((category) => category.id === entry.category)) continue;
+              items[entry.category].push({
+                path: entry.displayPath,
+                size: entry.logicalBytes,
+                dir: entry.type === "directory",
+                kind: itemKind(entry.type),
+              });
+              running.sizes[entry.category] += entry.logicalBytes;
+              running.measured += entry.logicalBytes;
             }
-            onUpdate(snapshotFrom(entries, issues, volume, "scanning", current));
+            onUpdate(snapshotFrom(items, issues, volume, "scanning", current, undefined, undefined, false, running));
           } else if (value.type === "progress") {
             current = typeof value.root === "string" ? value.root : "";
           } else if (value.type === "scan_error" || value.type === "scan_warning") {
@@ -148,20 +165,22 @@ export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot)
         },
       });
       const result = await scanner.result;
+      options.onMetrics?.(result.metrics, result.runtime);
       const final = snapshotFrom(
-        result.entries,
+        items,
         result.errors,
         volume,
         result.phase,
         "",
         result.error ?? undefined,
         { measuredBytes: result.summary.measuredBytes, categoryBytes: result.summary.categoryBytes },
+        true,
       );
       onUpdate(final);
       return final;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      const failed = snapshotFrom(entries, issues, volume, "failed", "", message);
+      const failed = snapshotFrom(items, issues, volume, "failed", "", message, undefined, true, running);
       onUpdate(failed);
       return failed;
     }

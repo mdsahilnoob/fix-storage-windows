@@ -83,13 +83,13 @@ for (let i = 0; i < args.length; i++) {
       process.exit(2);
     }
   } else if (arg === "--scanner-rust-path") {
-    if (!args[i + 1] || !args[i + 1].trim()) {
+    if (!args[i + 1] || !args[i + 1].trim() || args[i + 1].startsWith("--")) {
       process.stderr.write(`fix-storage: --scanner-rust-path needs an executable path\n\n${HELP}`);
       process.exit(2);
     }
     i++;
   } else if (arg.startsWith("--scanner-rust-path=")) {
-    if (!arg.slice("--scanner-rust-path=".length).trim()) {
+    if (!arg.slice("--scanner-rust-path=".length).trim() || arg.slice("--scanner-rust-path=".length).startsWith("--")) {
       process.stderr.write(`fix-storage: --scanner-rust-path needs an executable path\n\n${HELP}`);
       process.exit(2);
     }

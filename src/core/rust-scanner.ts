@@ -69,10 +69,20 @@ export interface RustScanMetrics {
   maxBatch: number;
   maxStdBufferedChars: number;
   maxPendingBatches: number;
+  bytesTransferred: number;
   parseMs: number;
   validationMs: number;
   assemblyMs: number;
   elapsedMs: number;
+}
+
+export interface RustRuntimeStats {
+  peakRssBytes: number;
+  cpuUserMs: number;
+  cpuSystemMs: number;
+  maxQueueDepth: number;
+  maxActiveWorkers: number;
+  workerLimit: number;
 }
 
 export interface RustScanResult {
@@ -85,6 +95,7 @@ export interface RustScanResult {
   stderr: string;
   cancelled: boolean;
   metrics: RustScanMetrics;
+  runtime: RustRuntimeStats | null;
 }
 
 export interface RustScannerOptions {
@@ -96,6 +107,8 @@ export interface RustScannerOptions {
   terminationTimeoutMs?: number;
   /** Hard cap on collected entries to keep memory bounded. */
   maxEntries?: number;
+  /** Keep a result-level entry list. Integration streaming can disable this. */
+  retainEntries?: boolean;
   /** Optional development hook for cancellation. */
   onEvent?: (event: unknown) => void;
 }
@@ -103,6 +116,8 @@ export interface RustScannerOptions {
 export interface RustScannerHandle {
   result: Promise<RustScanResult>;
   cancel(): void;
+  /** Abruptly terminate the child; used to validate failure handling. */
+  kill(): void;
 }
 
 class RustProtocolError extends Error {}
@@ -158,6 +173,18 @@ function issueField(value: unknown): RustIssue {
   };
 }
 
+function runtimeField(value: unknown): RustRuntimeStats {
+  if (!isRecord(value)) throw new RustProtocolError("invalid runtime");
+  return {
+    peakRssBytes: numberField(value.peakRssBytes, "runtime.peakRssBytes"),
+    cpuUserMs: numberField(value.cpuUserMs, "runtime.cpuUserMs"),
+    cpuSystemMs: numberField(value.cpuSystemMs, "runtime.cpuSystemMs"),
+    maxQueueDepth: value.maxQueueDepth === undefined ? 0 : numberField(value.maxQueueDepth, "runtime.maxQueueDepth"),
+    maxActiveWorkers: value.maxActiveWorkers === undefined ? 0 : numberField(value.maxActiveWorkers, "runtime.maxActiveWorkers"),
+    workerLimit: value.workerLimit === undefined ? 0 : numberField(value.workerLimit, "runtime.workerLimit"),
+  };
+}
+
 function summaryField(value: unknown): RustSummary {
   if (!isRecord(value)) throw new RustProtocolError("invalid summary");
   if (!isRecord(value.categoryBytes)) throw new RustProtocolError("invalid categoryBytes");
@@ -203,6 +230,7 @@ export function launchRustScanner(request: RustScanRequest, options: RustScanner
   if (!options.executable || !options.executable.includes("\\")) throw new Error("an absolute executable path is required");
 
   const maxEntries = options.maxEntries ?? 1_000_000;
+  const retainEntries = options.retainEntries ?? true;
   const batchLimit = Math.max(1, Math.min(1_000, request.options.batchSize));
   const startedAt = performance.now();
   const metrics: RustScanMetrics = {
@@ -211,6 +239,7 @@ export function launchRustScanner(request: RustScanRequest, options: RustScanner
     maxBatch: 0,
     maxStdBufferedChars: 0,
     maxPendingBatches: 0,
+    bytesTransferred: 0,
     parseMs: 0,
     validationMs: 0,
     assemblyMs: 0,
@@ -227,6 +256,7 @@ export function launchRustScanner(request: RustScanRequest, options: RustScanner
   let entries: RustEntry[] = [];
   let errors: RustIssue[] = [];
   let summary: RustSummary | null = null;
+  let runtime: RustRuntimeStats | null = null;
   let stderr = "";
   let stdoutBuffer = "";
   const decoder = new StringDecoder("utf8");
@@ -265,6 +295,7 @@ export function launchRustScanner(request: RustScanRequest, options: RustScanner
       stderr,
       cancelled,
       metrics,
+      runtime,
     });
   };
 
@@ -302,6 +333,7 @@ export function launchRustScanner(request: RustScanRequest, options: RustScanner
       if (event.type === "scan_completed" && event.summary === undefined) throw new RustProtocolError("completed event missing summary");
       if (event.summary !== undefined) summary = summaryField(event.summary);
       else if (phase === "failed") summary = emptySummary();
+      if (event.runtime !== undefined) runtime = runtimeField(event.runtime);
       terminal = {
         phase,
         error: typeof event.error === "string" ? event.error : null,
@@ -319,10 +351,11 @@ export function launchRustScanner(request: RustScanRequest, options: RustScanner
       metrics.maxPendingBatches = Math.max(metrics.maxPendingBatches, 1);
       metrics.maxBatch = Math.max(metrics.maxBatch, event.entries.length);
       for (const value of event.entries) {
-        if (entries.length >= maxEntries) throw new RustProtocolError("entry limit exceeded");
-        entries.push(entryField(value));
+        if (metrics.entries >= maxEntries) throw new RustProtocolError("entry limit exceeded");
+        const entry = entryField(value);
+        metrics.entries++;
+        if (retainEntries) entries.push(entry);
       }
-      metrics.entries = entries.length;
       metrics.assemblyMs += performance.now() - assemblyStarted;
       return;
     }
@@ -335,6 +368,7 @@ export function launchRustScanner(request: RustScanRequest, options: RustScanner
   child.stdout.on("data", (chunk: Buffer) => {
     if (settled) return;
     stdoutBuffer += decoder.write(chunk);
+    metrics.bytesTransferred += chunk.length;
     metrics.maxStdBufferedChars = Math.max(metrics.maxStdBufferedChars, stdoutBuffer.length);
     try {
       for (;;) {
@@ -390,5 +424,11 @@ export function launchRustScanner(request: RustScanRequest, options: RustScanner
 
   child.stdin.write(`${JSON.stringify(request)}\n`);
 
-  return { result, cancel };
+  return {
+    result,
+    cancel,
+    kill() {
+      if (!settled && !child.killed) child.kill();
+    },
+  };
 }

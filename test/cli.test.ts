@@ -56,6 +56,8 @@ test("invalid scanner selections are rejected explicitly", () => {
     ["--scanner=bogus"],
     ["--scanner-rust-path"],
     ["--scanner-rust-path="],
+    ["--scanner-rust-path", "--demo"],
+    ["--scanner-rust-path=--demo"],
   ];
   for (const args of forms) {
     const result = run(args);

@@ -24,7 +24,17 @@ rustTest("converts a Rust scan into a complete ScanSnapshot", async () => {
   const drive = { ...demoDrives()[0], mount: root, capacity: 1_000_000_000, freeSpace: 900_000_000 };
   const layout = { ...demoLayout(drive), roots: [{ path: root, category: "documents" as const }] };
   const updates: number[] = [];
-  const handle = startRustScan(layout, (snapshot) => updates.push(snapshot.measured), { executable, batchSize: 10, threads: 2 });
+  let metrics: { entries: number; bytesTransferred: number } | null = null;
+  let runtimePeak = 0;
+  const handle = startRustScan(layout, (snapshot) => updates.push(snapshot.measured), {
+    executable,
+    batchSize: 10,
+    threads: 2,
+    onMetrics: (adapterMetrics, runtime) => {
+      metrics = adapterMetrics;
+      runtimePeak = runtime?.peakRssBytes ?? 0;
+    },
+  });
   const scan = await handle.done;
 
   expect(scan.phase).toBe("completed");
@@ -32,6 +42,9 @@ rustTest("converts a Rust scan into a complete ScanSnapshot", async () => {
   expect(scan.sizes.documents).toBe(3000);
   expect(scan.items.documents).toHaveLength(2);
   expect(updates.some((measured) => measured > 0)).toBe(true);
+  expect(metrics?.entries).toBe(2);
+  expect(metrics?.bytesTransferred).toBeGreaterThan(0);
+  expect(runtimePeak).toBeGreaterThan(0);
 });
 
 rustTest("propagates Rust cancellation into the ScanSnapshot phase", async () => {

@@ -171,9 +171,15 @@ fn run_protocol(mut request: ScanRequest) -> Result<(), String> {
 }
 
 fn main() {
-    let report_mode = std::env::args()
-        .skip(1)
-        .any(|argument| argument == "--report");
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments
+        .iter()
+        .any(|argument| argument == "--version" || argument == "-V")
+    {
+        println!("fix-storage-scanner-rust {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    let report_mode = arguments.iter().any(|argument| argument == "--report");
     let request = match read_request() {
         Ok(value) => value,
         Err(error) => {
