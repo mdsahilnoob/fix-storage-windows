@@ -35,6 +35,12 @@ function run() {
   if (mode === "malformed") { process.stdout.write("not json\\n"); setInterval(() => {}, 1000); return; }
   if (mode === "bad-schema") { emit("scan_started", {}, "2.0"); setInterval(() => {}, 1000); return; }
   emit("scan_started", { rootCount: 1 });
+  if (mode === "duplicate") {
+    emit("entries_batch", { entries: [entry()] });
+    process.stdout.write(JSON.stringify({ schemaVersion: "1.0", requestId: request.requestId, sequence: seq, type: "entries_batch", entries: [entry()] }) + "\\n");
+    setInterval(() => {}, 1000);
+    return;
+  }
   emit("entries_batch", { entries: [entry()] });
   if (mode === "completed") { finish("scan_completed"); setTimeout(() => process.exit(0), 10); }
   if (mode === "partial") { setTimeout(() => process.exit(0), 10); }
@@ -188,6 +194,16 @@ windows("incompatible schema version is a protocol failure and falls back", asyn
   const ts = fakeTypeScript();
   const { handle } = run("bad-schema", { startTypeScript: ts.start });
   await handle.done;
+  expect(handle.status()).toMatchObject({ active: "typescript", fallback: { reason: "rust-protocol-error" } });
+  expect(ts.calls.count).toBe(1);
+});
+
+windows("duplicate protocol sequence is rejected and falls back without duplicated entries", async () => {
+  const ts = fakeTypeScript();
+  const { handle } = run("duplicate", { startTypeScript: ts.start });
+  const result = await handle.done;
+  expect(result.phase).toBe("completed");
+  expect(result.items.documents.map((item) => item.path)).toEqual([join(root, "actual.bin")]);
   expect(handle.status()).toMatchObject({ active: "typescript", fallback: { reason: "rust-protocol-error" } });
   expect(ts.calls.count).toBe(1);
 });

@@ -6,7 +6,7 @@ import type { Drive } from "./drives";
 import type { Layout } from "./layout";
 import { IS_MAC, IS_WINDOWS } from "./platform";
 import { extendedPath, normalPath, windowsEntryKind } from "./windows/paths";
-import { windowsDu } from "./windows/scan";
+import { clearLockedMetadataCache, windowsDu, windowsLockedFileSize } from "./windows/scan";
 
 export type ItemKind = "file" | "directory" | "symlink" | "junction" | "reparse" | "unknown";
 
@@ -213,6 +213,7 @@ export function startScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot) => 
 
   const run = async (): Promise<ScanSnapshot> => {
     try {
+      clearLockedMetadataCache();
       Object.assign(snap, await diskSpace(layout.drive));
       if (cancelled) return finish("cancelled");
       emit(true);
@@ -269,7 +270,15 @@ export function startScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot) => 
             return;
           }
           if (kind === "missing") {
-            report(path, category);
+            // Locked pagefile/hiberfil/swapfile metadata is still readable by
+            // the directory enumeration used by the Rust scanner.
+            const locked = await windowsLockedFileSize(path);
+            if (locked !== null && locked > 0) {
+              add(category, locked);
+              snap.items[category].push({ path, size: locked, dir: false, kind: "file" });
+            } else {
+              report(path, category);
+            }
             return;
           }
         }

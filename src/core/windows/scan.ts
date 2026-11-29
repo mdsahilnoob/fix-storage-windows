@@ -1,5 +1,6 @@
+import { execFile } from "node:child_process";
 import { promises as fsp } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isWhole } from "../classify";
 import type { Culprit } from "../browse";
 import type { Item } from "../scan";
@@ -65,7 +66,11 @@ async function measureEntry(path: string, isCancelled: Cancelled, limiter: IoLim
   try {
     stat = await limiter.run(() => fsp.lstat(extendedPath(path), { bigint: true }));
   } catch (error) {
-    return { bytes: 0, denied: denied(error), reparse: false };
+    // Locked Windows event/system files can be invisible to lstat while their
+    // directory metadata remains readable through the native enumeration path
+    // used by Rust. Fall back to a read-only directory listing for that file.
+    const locked = await windowsLockedFileSize(path);
+    return { bytes: locked ?? 0, denied: locked === null, reparse: false };
   }
   if (stat.isSymbolicLink()) return { bytes: Number(stat.size), denied: false, reparse: true };
   if (!stat.isDirectory()) return { bytes: Number(stat.size), denied: false, reparse: false };
@@ -95,6 +100,54 @@ async function measureEntry(path: string, isCancelled: Cancelled, limiter: IoLim
 export async function windowsDu(path: string, isCancelled: Cancelled = () => false): Promise<WindowsDuResult> {
   const result = await measureEntry(path, isCancelled, new IoLimiter(12));
   return { bytes: result.bytes, denied: result.denied };
+}
+
+/**
+ * Node cannot lstat Windows' locked root files such as pagefile.sys, but
+ * `dir /-c` reads their directory metadata without opening the content. This
+ * is used for missing root or child entries so TypeScript fallback accounting
+ * matches the Rust scanner's logical size.
+ */
+const lockedDirectoryCache = new Map<string, Promise<Map<string, number>>>();
+
+export function clearLockedMetadataCache() {
+  lockedDirectoryCache.clear();
+}
+
+function lockedDirectorySizes(directory: string): Promise<Map<string, number>> {
+  if (/[&|<>^"\r\n]/.test(directory) || /%[^%]*%/.test(directory)) {
+    return Promise.resolve(new Map());
+  }
+  let pending = lockedDirectoryCache.get(directory);
+  if (pending) return pending;
+  pending = new Promise((resolve) => {
+    const command = `dir /a /-c "${directory}"`;
+    execFile(
+      "cmd",
+      ["/c", command],
+      { windowsHide: true, windowsVerbatimArguments: true, timeout: 5_000, maxBuffer: 4 << 20 },
+      (error, stdout) => {
+        const sizes = new Map<string, number>();
+        if (!error) {
+          for (const line of stdout.split(/\r?\n/)) {
+            // Date/time tokens, then numeric length, then the name.
+            const match = /^(?:\S+\s+){2,3}?(\d+)\s+(.+?)\s*$/.exec(line);
+            if (match) sizes.set(match[2], Number(match[1]));
+          }
+        }
+        resolve(sizes);
+      },
+    );
+  });
+  lockedDirectoryCache.set(directory, pending);
+  return pending;
+}
+
+export async function windowsLockedFileSize(path: string): Promise<number | null> {
+  const name = basename(path);
+  if (/[&|<>^"\r\n]/.test(name) || /%[^%]*%/.test(name)) return null;
+  const sizes = await lockedDirectorySizes(dirname(path));
+  return sizes.get(name) ?? null;
 }
 
 export async function windowsFileSize(path: string, limiter?: IoLimiter): Promise<number> {
