@@ -94,8 +94,10 @@ behavior. A home-directory comparison produced Rust 59.029 GB Developer /
 217.523 GB Documents and TypeScript 59.030 GB Developer / 217.552 GB Documents,
 with measured totals of 276.552 GB and 276.582 GB respectively. A full `C:`
 comparison after the fix produced Rust 72.89 GB Developer / 24.32 GB Documents
-and TypeScript 72.88 GB / 24.31 GB. The remaining full-volume measured-total and
-blocked-path differences are listed as an accounting blocker.
+and TypeScript 72.88 GB / 24.31 GB. The System-root and home-level path
+differentials are exact; a later separate full-volume run differed because the
+scans were not simultaneous and app/cache data changed. A same-process all-root
+differential remains a blocker.
 
 ## UI and CLI metadata
 
@@ -128,7 +130,7 @@ Plain-text reports include a `Scanner:` line. A failed fallback exits with code
 
 ## Tests
 
-- TypeScript suite: **82 passed, 0 failed** across 9 files.
+- TypeScript suite: **85 passed, 0 failed** across 10 files.
 - Rust suite: **10 passed, 0 failed**.
 - Read-only check: passed for **77 source and compiled files**.
 - Rust formatting: `cargo fmt -- --check` passed.
@@ -142,6 +144,8 @@ Fallback tests use fake executable processes and cover:
 - Crash after partial entries.
 - Malformed NDJSON.
 - Invalid schema version.
+- Duplicate protocol sequence/batch rejection without duplicated entries.
+- Locked pagefile metadata fallback.
 - Cancellation without fallback.
 - Fallback exactly once.
 - No Rust entries after fallback.
@@ -152,6 +156,46 @@ Fallback tests use fake executable processes and cover:
 
 Application smoke checks also verify the bundled Rust executable is selected by
 `auto` and that JSON/plain reporting remains intact.
+
+## Accounting reconciliation
+
+The original full-volume difference was **28.45 GB** (Rust 417.73 GB,
+TypeScript 389.28 GB). A normalized differential on the ten System roots found
+`28,834,360,905` bytes of difference, entirely attributable to files whose
+directory metadata Node could not read:
+
+| Path | Difference | Cause |
+| --- | ---: | --- |
+| `C:\pagefile.sys` | 21,632,622,592 | Node `lstat` returns `EPERM`; native directory metadata is readable |
+| `C:\hiberfil.sys` | 6,749,650,944 | Same |
+| `C:\swapfile.sys` | 16,777,216 | Same |
+| `C:\Windows\System32\winevt` | 413,503,488 | Locked event-log children |
+| `C:\Windows\Logs\MeasuredBoot` | 14,068,747 | Locked boot-log children |
+| `C:\Windows\System32\spp` | 7,737,918 | Locked child metadata |
+
+Rust uses `FindFirstFileExW` directory metadata and measured these paths.
+TypeScript previously used `lstat`, failed, and silently moved the bytes into
+unmeasured System data. The fallback now performs a read-only `dir /a /-c`
+metadata lookup for locked root/child files, caches one listing per parent
+directory, rejects cmd metacharacters, and does not open or hash file contents.
+
+After the fix, the System-root differential is exact:
+
+- Rust: `76,514,308,861` bytes, 113 entries.
+- TypeScript: `76,514,308,861` bytes, 113 entries.
+- Rust-only: 0; TypeScript-only: 0; size mismatches: 0; category mismatches: 0;
+  kind mismatches: 0.
+- Rust reports 57 unreadable System directories; TypeScript suppresses System
+  error entries, so its blocked list is 0 for this subset. This is error-reporting
+  policy, not measured-byte disagreement.
+
+A separate full TypeScript scan after the fix measured 410.94 GB; the Rust full
+scan measured 417.73 GB. Those runs were not simultaneous and volatile app/cache
+categories changed between them, so the remaining cross-run difference is not a
+path-level System-root mismatch. A same-process all-root differential was
+attempted but did not complete in a practical time; the complete System-root
+differential and the home-directory differential are the authoritative
+path-level checks.
 
 ## Performance evidence
 
@@ -196,6 +240,19 @@ method order, ten repetitions:
 
 Native enumeration remains the scanner's implementation.
 
+### Controlled synthetic metrics
+
+- 100 directories × 100 files (10,000 files, 100 directories, 640,000 logical
+  bytes), six workers: 277 ms wall time including adapter/process startup,
+  78.125 ms user + 31.25 ms system Rust CPU, 5,304,320 bytes Rust peak RSS,
+  `maxQueueDepth = 100`, `maxActiveWorkers = 6`, 100 entries, one IPC batch.
+  Approximate throughput: 36,000 files/s and 360 directories/s.
+- 100,000 flat files, canonical adapter: 835 ms wall time and 100,000 entries,
+  approximately 119,000 files/s. No directories were submitted to the worker
+  queue, so queue depth was 0.
+- These fixtures had zero scan errors; the full `C:` scans reported 759 Rust
+  blocked paths versus 185-187 TypeScript blocked paths.
+
 ### Memory
 
 | Corpus | Mode | Parent peak RSS | Sampled combined peak | Rust peak RSS |
@@ -233,19 +290,35 @@ TypeScript scanner is safe but expensive on a full system volume.
 
 Three timed Rust scans of all of `C:` took **282.95**, **284.18**, and **146.74
 seconds**. The latest run followed the hidden-category fix and completed with
-417.73 GB measured and 759 blocked paths. The TypeScript fallback took 318.73
-seconds and measured 389.28 GB with 187 blocked paths. The full-volume advantage
-therefore ranged from about **1.12x to 2.17x**, far below and much noisier than
-the synthetic 25-78x corpus results. One earlier Rust child consumed about 252
+417.73 GB measured and 759 blocked paths. A full TypeScript scan after the
+locked-file accounting fix took **619.15 seconds** and measured 410.94 GB with
+185 blocked paths; an earlier pre-fix fallback took 318.73 seconds. The
+full-volume advantage therefore ranged from about **1.12x to 2.17x**, far below
+and much noisier than the synthetic 25-78x corpus results; the 619-second
+TypeScript run also included additional locked-file metadata work and ran under
+different system load. A cache-enabled full TypeScript rerun was stopped after
+more than ten minutes without producing a result, so fallback timing remains
+unverified.
+
+A focused Rust scan of the ten System roots took **27.57 seconds**, used
+23,810,048 bytes peak RSS, 2,093.75 ms user CPU, 23,906.25 ms system CPU,
+reported `maxQueueDepth = 86`, and used six workers. A same-process accounting
+run recorded a 1,210-second Rust outlier for the same roots under load, versus
+27-62 seconds in isolated runs. Full-volume performance is therefore not stable
+enough for a production performance claim. The fixed TypeScript fallback also
+does more metadata work for locked files; its cache reduces command spawns, but
+it remains slower than Rust. One earlier Rust child consumed about 252
 CPU seconds over 283 seconds of wall clock time; the runs were not isolated from
 other build/benchmark activity.
 
 After the hidden-dot-folder protocol fix, full-volume category classification
 matched: Rust 72.89 GB Developer / 24.32 GB Documents versus TypeScript 72.88
-GB / 24.31 GB. Non-system categories are now aligned. The remaining measured
-total difference (417.73 vs 389.28 GB) and blocked-path difference (759 vs 187)
-are permission/accounting differences and remain a reconciliation blocker.
-Deep-tree worker scheduling is also still a performance optimization target.
+GB / 24.31 GB. Non-system categories were aligned in that comparison. A later
+separate full TypeScript scan after the locked-file fix measured 410.94 GB
+against a Rust scan of 417.73 GB, with differing apps/developer/system categories
+and 185 versus 759 blocked paths. Those scans were not simultaneous and volatile
+cache/app data changed between them; the complete System-root differential is
+exact. A same-process all-root differential remains a release blocker.
 
 ## Binary distribution
 
@@ -272,12 +345,24 @@ GNU executable, updates the bundled binary and manifest, verifies them, and then
 packs the release tarball. No binary is downloaded at runtime and no release was
 published during this phase.
 
+The pushed commit `e1e57b9` completed CI successfully at
+`https://github.com/mdsahilnoob/fix-storage-windows/actions/runs/46202751851`:
+Node 22, 24, and 26 builds; GNU and MSVC Rust builds; Rust and TypeScript tests;
+read-only checks; package verification; and both scanner artifacts. The Phase 13
+accounting changes in this working tree are newer than that run and are not
+covered by it yet.
+
+The bundled GNU executable also started successfully from an isolated temporary
+directory with `PATH` restricted to `C:\Windows\System32;C:\Windows`, supporting
+the import-inspection result that no MinGW runtime DLL is required. This is not a
+clean-machine VM test.
+
 The MSVC artifact is built in CI but is not the bundled executable. Clean
 Windows 10/11 VM execution and MSVC runtime behavior remain unvalidated.
 
 ## Packaging
 
-`pnpm pack --dry-run --ignore-scripts`:
+`pnpm pack --dry-run --config.ignore-scripts=true`:
 
 - 47 files
 - Tarball: about **1.15 MB**
@@ -300,12 +385,17 @@ Previously validated:
 - Concurrent creation/deletion during a scan.
 - Cooperative cancellation and abrupt process termination.
 - Volume boundaries and nested roots in Rust tests.
+- Bundled GNU startup from an isolated temp directory with a system-only PATH.
+- GNU and MSVC CI builds both succeeded.
 
 Still unvalidated:
 
-- Clean Windows 10 x64 and Windows 11 x64 machines.
+- Actual Windows 10 x64 execution.
+- Clean Windows 10/11 VM execution.
 - Real volume mount points and disconnected volumes.
 - Uncommon reparse tags beyond junctions and symlinks.
+- Full interactive Rust terminal UI.
+- MSVC runtime execution and DLL requirements.
 - Antivirus/EDR blocking behavior for the bundled executable.
 
 ## Security
@@ -316,6 +406,8 @@ Still unvalidated:
 - No file-content reads or hashing by either scanner.
 - Reparse entries are reported, not followed.
 - The adapter uses `shell: false`.
+- The TypeScript locked-metadata fallback runs only a fixed `dir /a /-c` command,
+  rejects paths containing cmd metacharacters, and never opens or hashes content.
 - The Rust child receives only the versioned NDJSON request and cancellation
   messages.
 - ACL testing is confined to disposable temp fixtures and restored before cleanup.
@@ -329,12 +421,13 @@ Still unvalidated:
 5. Ten-repetition 100,000-entry flat distribution and 500,000-entry memory run.
 6. Fallback after partial Rust batches on a real filesystem (unit-tested with
    fake processes, not a real crash mid-volume).
-7. Deep-tree worker scheduling: full-volume Rust time ranged from 146.74 to
-   284.18 seconds, so the advantage over TypeScript is not stable. Nested
-   subtrees are not queued globally.
-8. Full-volume accounting reconciliation: after hidden-category parity, Rust
-   measured 417.73 GB versus 389.28 GB for the TypeScript fallback, with 759
-   versus 187 blocked paths. Non-system categories match; the permission/path
-   accounting difference is not yet explained.
-9. Antivirus/EDR and enterprise application-control behavior.
-10. No commit, push, tag, or publish without explicit approval.
+7. Full-volume performance is unstable: Rust scans ranged from 146.74 to 284.18
+   seconds, and one same-process System-root run recorded a 1,210-second outlier.
+   Deep-tree worker scheduling is not globally queued.
+8. A same-process all-root differential did not complete; the complete System
+   roots and home directory are exact, but a full simultaneous path-level
+   comparison is still required.
+9. The TypeScript locked-metadata fallback performs extra `dir` metadata work
+   and remains slower; it must be re-benchmarked after cache tuning.
+10. Antivirus/EDR and enterprise application-control behavior.
+11. No commit, push, tag, or publish without explicit approval.
