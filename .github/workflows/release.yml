@@ -50,38 +50,120 @@ jobs:
       - name: Bundle and verify the Rust scanner
         run: node tools/verify-rust-binary.cjs --binary scanner-rust/target/release/fix-storage-scanner-rust.exe --update
 
+      - run: pnpm run verify:rust
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: latest
+
+      - run: pnpm test
+      - run: pnpm run check:readonly
+      - run: pnpm run check:app
+      - run: pnpm run check:compat
+
       - name: Pack
         shell: pwsh
         run: |
           pnpm pack
           $package = Get-ChildItem -LiteralPath . -Filter 'fix-storage-windows-*.tgz' | Select-Object -First 1
+          if (-not $package) { throw "pnpm pack did not produce a tarball" }
           Move-Item -LiteralPath $package.FullName -Destination 'fix-storage-windows.tgz'
           $hash = (Get-FileHash -LiteralPath 'fix-storage-windows.tgz' -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -LiteralPath 'fix-storage-windows.tgz.sha256' -Value "$hash  fix-storage-windows.tgz" -NoNewline
+          $entries = @(& tar.exe -tf 'fix-storage-windows.tgz')
+          if ($LASTEXITCODE -ne 0) { throw "tar.exe could not list the package archive" }
+          foreach ($required in @(
+            'package/package.json',
+            'package/bin/fix-storage.cjs',
+            'package/bin/rust/fix-storage-scanner-rust.exe',
+            'package/bin/rust/manifest.json',
+            'package/dist/main-windows.js',
+            'package/dist/plain.js'
+          )) {
+            if ($entries -notcontains $required) { throw "release archive is missing $required" }
+          }
+          $sum = (Get-Content -LiteralPath 'fix-storage-windows.tgz.sha256' -Raw).Trim()
+          if ($sum -notmatch '^[0-9a-f]{64}  fix-storage-windows\.tgz$') { throw "generated checksum file is malformed" }
+          if ($sum.Substring(0, 64) -ne $hash) { throw "generated checksum does not match the archive hash" }
+
+      - name: Package installation smoke test
+        shell: pwsh
+        run: |
+          $version = node -p 'require("./package.json").version'
+          & .\tools\smoke-installed-package.ps1 -TarballPath .\fix-storage-windows.tgz -ExpectedVersion $version
+          if (-not $?) { throw "package smoke test failed" }
+
+      - name: Installer tests (Windows PowerShell 5.1)
+        shell: pwsh
+        env:
+          FIX_STORAGE_RELEASE_TARBALL: ${{ github.workspace }}\fix-storage-windows.tgz
+          FIX_STORAGE_RELEASE_SHA256: ${{ github.workspace }}\fix-storage-windows.tgz.sha256
+        run: |
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File .\test\installer-tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw "installer tests failed in Windows PowerShell 5.1 (exit code $LASTEXITCODE)" }
+
+      - name: Installer tests (PowerShell 7)
+        shell: pwsh
+        env:
+          FIX_STORAGE_RELEASE_TARBALL: ${{ github.workspace }}\fix-storage-windows.tgz
+          FIX_STORAGE_RELEASE_SHA256: ${{ github.workspace }}\fix-storage-windows.tgz.sha256
+        run: |
+          & pwsh -NoProfile -File .\test\installer-tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw "installer tests failed in PowerShell 7 (exit code $LASTEXITCODE)" }
 
       - name: Release notes from CHANGELOG.md
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
-          $lines = Get-Content -LiteralPath 'CHANGELOG.md'
-          $start = [Array]::FindIndex($lines, [Predicate[string]] { param($line) $line -eq "## [$version]" })
-          $notes = if ($start -ge 0) { $lines[($start + 1)..($lines.Length - 1)] } else { @() }
-          $end = [Array]::FindIndex($notes, [Predicate[string]] { param($line) $line -match '^## \[' })
-          if ($end -ge 0) { $notes = $notes[0..($end - 1)] }
-          if ($notes.Count -eq 0) { $notes = @('See CHANGELOG.md.') }
+          $lines = @(Get-Content -LiteralPath 'CHANGELOG.md')
+          $headingPattern = '^## \[' + [regex]::Escape($version) + '\](?:\s|$)'
+          $start = -1
+          for ($index = 0; $index -lt $lines.Count; $index++) {
+            if ($lines[$index] -match $headingPattern) { $start = $index; break }
+          }
+          if ($start -lt 0) {
+            throw "CHANGELOG.md has no '## [$version]' section for tag $env:GITHUB_REF_NAME"
+          }
+          $notes = New-Object System.Collections.Generic.List[string]
+          for ($index = $start + 1; $index -lt $lines.Count; $index++) {
+            if ($lines[$index] -match '^## ') { break }
+            $notes.Add([string]$lines[$index])
+          }
+          if ($notes.Count -eq 0) { throw "CHANGELOG.md section for $version is empty" }
           $notes | Set-Content -LiteralPath 'notes.md'
           @'
 
           ### Install or update (PowerShell)
 
-          Download `fix-storage-windows.tgz` and `fix-storage-windows.tgz.sha256` from this release. Compare the published SHA-256 with `(Get-FileHash .\fix-storage-windows.tgz -Algorithm SHA256).Hash`, then run:
-
           ```powershell
-          pnpm add --global .\fix-storage-windows.tgz
-          fix-storage --help
+          irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
           ```
 
-          If pnpm reports that its global bin directory is not on `PATH`, run `pnpm setup` once and restart the terminal. The Windows port targets Windows 10/11 x64, Node.js 22+, and pnpm 11+. Windows x64 uses the bundled Rust scanner by default and falls back to TypeScript when it is unavailable or fails. Review WINDOWS.md for current validation status.
+          This downloads `fix-storage-windows.tgz` and `fix-storage-windows.tgz.sha256` from this release, verifies SHA-256, installs the package for the current user with npm, and adds the `fix-storage` command to your user PATH. It requires Windows 10/11 x64 and Node.js 22 or newer (npm included). It does not require administrator rights, pnpm, Rust, or Cargo.
+
+          After installation:
+
+          ```powershell
+          fix-storage --help
+          fix-storage --demo
+          ```
+
+          Update by running the same install command again. To pin a version:
+
+          ```powershell
+          $env:FIX_STORAGE_VERSION = "0.1.0"
+          irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
+          ```
+
+          Uninstall:
+
+          ```powershell
+          irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/uninstall.ps1 | iex
+          ```
+
+          The archive and its SHA-256 remain attached to this release for manual installation or inspection. SHA-256 verification detects corrupted or mismatched downloads; it is not independent proof of publisher identity if both release assets were compromised.
+
+          **READ-ONLY MODE - NO FILES WILL BE MODIFIED.** Runtime validation remains partial; see WINDOWS.md before treating output as release-verified.
           '@ | Add-Content -LiteralPath 'notes.md'
 
       - name: Publish the GitHub release

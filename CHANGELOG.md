@@ -2,7 +2,9 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## v1 — read-only product scope (pending validation)
+## [0.1.0] - 2026-12-15
+
+**Windows port public beta. Runtime validation remains partial (see [WINDOWS.md](WINDOWS.md)).**
 
 **v1 is a read-only storage analysis and cleanup recommendation application. Automated cleanup is no longer supported on any platform. No hidden cleanup mode or activation flag exists.**
 
@@ -18,6 +20,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - Interactive Ink/React terminal UI with drive selection, category browsing, culprit discovery, filtering, recommendations and refresh.
 - `--plain`, `--json`, `--drives`, `--drive`, `--demo`, `--scanner` and `--help` analysis modes.
 - Bundled Windows x64 Rust scanner used by default, with one-time automatic TypeScript fallback and engine/fallback metadata in JSON and the terminal UI.
+- One-line per-user PowerShell installer (`install.ps1`) for Windows PowerShell 5.1+ and PowerShell 7+: resolves the latest stable GitHub Release, downloads `fix-storage-windows.tgz` and its published SHA-256 checksum, validates release metadata and archive identity, installs with npm into `%LOCALAPPDATA%\Programs\FixStorageWindows`, adds only that directory to the current user PATH, and verifies `fix-storage --help` and `fix-storage --demo`. Supports re-running for updates and pinning with `FIX_STORAGE_VERSION`. No administrator rights, pnpm, Rust, or Cargo are required for installed users.
+- One-line per-user uninstaller (`uninstall.ps1`) that removes only the `fix-storage-windows` package and owned command shims, preserves unrelated packages and user files, and removes the exact PATH entry only when the directory is no longer needed.
+- The installer removes only npm's generated `fix-storage.ps1` shim so `fix-storage.cmd` resolves and the command works under restrictive PowerShell execution policies without changing policy settings.
 
 ### Removed
 
@@ -36,10 +41,17 @@ All notable changes to this project are documented here. The format follows [Kee
 - The archived native Recycle Bin bridge is excluded from runtime paths and the published package.
 - The Windows UI uses Ink because Pixel 0.3.1 has no Windows runtime.
 - Supported Node.js versions are 22, 24 and 26.
-- Dependency management moved from npm to pnpm 11; `package-lock.json` was replaced with `pnpm-lock.yaml`, and CI, release packaging, and contributor docs now use pnpm.
+- Dependency management moved from npm to pnpm 11; `package-lock.json` was replaced with `pnpm-lock.yaml`, and CI, release packaging, and contributor docs now use pnpm. Installed users do not need pnpm.
 - Windows x64 selects Rust by default; TypeScript remains the fallback and explicit override. Incomplete Rust results are never merged into a fallback scan.
+- Release workflow now runs the application test suite, read-only checks, application and compatibility checks, Rust binary verification, package-content checks, checksum verification, an npm package-installation smoke test, and installer tests under Windows PowerShell 5.1 and PowerShell 7 before publishing a release.
+- Release notes are extracted from dated CHANGELOG headings and include install, update, pinned-version, and uninstall commands.
 
-### Original project history
+### Documentation
+
+- README and WINDOWS now document the official installer and uninstaller commands, runtime versus development prerequisites, installation directory, PATH behavior, updates, pinned versions, checksum verification, network requirements, and troubleshooting.
+- Runtime validation remains partial; see [WINDOWS.md](WINDOWS.md) for the remaining clean Windows 10/11 VM, real-volume, and non-admin validation matrix.
+
+## Original project history
 
 The sections below are inherited from the upstream `fix-storage` baseline for attribution and comparison. They describe the original macOS/Linux application, not verification of this Windows port.
 
@@ -54,9 +66,9 @@ The sections below are inherited from the upstream `fix-storage` baseline for at
 - The installer now checks the downloaded package against the release's published `.sha256` and stops on a mismatch.
 - The installer works on Linux: it checks with `sha256sum`, needs `unzip`, and unpacks the graphics runtime on the same filesystem as the install, so a tmpfs `/tmp` no longer breaks it.
 
-## [0.1.0] - 2026-11-14
+### Upstream release 0.1.0 - 2026-11-14
 
-### Added
+#### Added (original 0.1.0)
 
 - Interactive disk view with a live dot-matrix meter, a category list and a folder browser you can dive into at any depth.
 - Culprit finder: shows which nested folder or file holds most of a folder's space; `g` jumps straight to it.
@@ -67,5 +79,5 @@ The sections below are inherited from the upstream `fix-storage` baseline for at
 - `--dry-run`, `--demo`, `--plain` and `--json` modes.
 - `curl | sh` installer with `--version` and `--uninstall`.
 
-[Unreleased]: https://github.com/govijr/fix-storage/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/govijr/fix-storage/releases/tag/v0.1.0
+[Unreleased]: https://github.com/mdsahilnoob/fix-storage-windows/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/mdsahilnoob/fix-storage-windows/releases/tag/v0.1.0

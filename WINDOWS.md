@@ -39,36 +39,128 @@ The earlier Recycle Bin native bridge remains in the repository as archived sour
 
 ## Requirements
 
+### Installed app and installer
+
 - Windows 10 or Windows 11, x64
-- Node.js 22 or newer
-- pnpm 11 or newer
-- Windows PowerShell 5.1 (`powershell.exe`) for read-only CIM volume discovery
-- No Rust toolchain is required for normal installation; the x64 scanner is bundled
-- Windows Terminal, PowerShell, PowerShell 7, or Windows Console
+- Node.js 22 or newer (normally includes npm; the installer requires both)
+- Windows PowerShell 5.1 (`powershell.exe`) or PowerShell 7+ to run the installer; Windows PowerShell 5.1 is also used for read-only CIM volume discovery
+- Windows Terminal, PowerShell, PowerShell 7, or Windows Console for the interactive view
+- Internet access during installation (GitHub Releases and npm registry)
+- No administrator rights, pnpm, Rust, or Cargo are required for installed users
+
+### Development
+
+- pnpm 11.29.0
+- Bun for the test suite and validation scripts
+- Rust toolchain and MinGW linker only when rebuilding the bundled Rust scanner
 
 ## Installation and setup
+
+### Official one-line installer (Windows PowerShell 5.1+ or PowerShell 7+)
+
+```powershell
+irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
+```
+
+Then run:
+
+```powershell
+fix-storage
+```
+
+Try synthetic demo data first (no disk scan and no file changes):
+
+```powershell
+fix-storage --demo
+```
+
+The installer:
+
+1. Detects Windows x64 and checks Node.js 22+ and npm. It never installs or upgrades Node.js automatically.
+2. Resolves the latest published stable GitHub Release at `https://api.github.com/repos/mdsahilnoob/fix-storage-windows/releases/latest`.
+3. Downloads the exact release assets `fix-storage-windows.tgz` and `fix-storage-windows.tgz.sha256` from that release.
+4. Validates release metadata, asset upload state and size, download URLs, checksum format, SHA-256, and the package name/version inside the archive.
+5. Installs the package with npm into `%LOCALAPPDATA%\Programs\FixStorageWindows`:
+
+   ```powershell
+   npm install --global --prefix "$env:LOCALAPPDATA\Programs\FixStorageWindows" --no-audit --no-fund <tarball>
+   ```
+
+6. Adds only `%LOCALAPPDATA%\Programs\FixStorageWindows` to the current user PATH so `fix-storage` resolves to this installation. Existing user PATH entries keep their relative order; machine-wide PATH is never modified.
+7. Verifies `fix-storage --help`, `fix-storage --demo` (synthetic data only), the installed version, the npm command shim, and the bundled Rust scanner manifest (SHA-256, size and `--version`). If Rust verification fails, the installer warns and the app falls back to TypeScript.
+
+The installation does not request administrator rights, create services or scheduled tasks, modify Windows Defender/SmartScreen, or run a real drive scan.
+
+### PATH and existing installations
+
+- The installation directory is placed at the front of the current user PATH. Existing entries are preserved in their relative order and duplicates of the exact directory are not added.
+- npm normally generates `fix-storage.ps1` and `fix-storage.cmd` shims. PowerShell prefers the `.ps1` file when both are in the same directory, and Windows blocks unsigned local scripts when the execution policy is `Restricted` (the default on many Windows client systems). The installer removes only the npm-generated `fix-storage.ps1` shim so PowerShell resolves `fix-storage.cmd` instead; this works without changing your execution policy. Other owned shims are left intact, and the uninstaller removes them if present.
+- The current PowerShell session PATH is updated so `fix-storage` works immediately where possible. Other already-open terminals may need a new terminal window.
+- If another `fix-storage` command exists (pnpm/npm/global or manual), the installer reports its path, does not remove or modify it, and explains which command takes precedence in the current session and in new terminals.
+- Re-running the installer updates the existing package in place without adding another PATH entry or installation directory.
+
+### Update and pinned versions
+
+Update by running the same command again:
+
+```powershell
+irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
+```
+
+Install a specific published version:
+
+```powershell
+$env:FIX_STORAGE_VERSION = "0.1.0"
+irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
+```
+
+Pinned versions must be valid version strings and the release tag must exist and match. Draft releases are rejected; latest-release lookup rejects prereleases.
+
+### Uninstall
+
+```powershell
+irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/uninstall.ps1 | iex
+```
+
+The uninstaller removes only the `fix-storage-windows` npm package and its owned `fix-storage` command shims. It works without Node.js or npm if necessary by removing the verified package directory directly. It does not delete user files or analysis reports. If the installation directory contains other packages or unexpected files, it removes only our package/shims, preserves the directory and PATH entry, and tells you what remains. When the directory is empty, it removes the directory and the exact installation entry from the current user PATH. No administrator rights are required.
+
+### Inspecting the remote script and checksum scope
+
+The one-line install/uninstall commands download and execute a remote PowerShell script. To inspect first:
+
+```powershell
+irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 -OutFile .\install.ps1
+notepad .\install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+SHA-256 verification detects corrupted or mismatched downloads; it is not independent proof of publisher identity if both release assets were compromised. The installer validates that asset download URLs belong to the fixed repository and release tag before downloading.
+
+### Manual installation from a GitHub Release
+
+Each release also keeps the verified archive assets for offline or inspected installation:
+
+1. Download `fix-storage-windows.tgz` and `fix-storage-windows.tgz.sha256` from the release.
+2. Compare `(Get-FileHash .\fix-storage-windows.tgz -Algorithm SHA256).Hash.ToLowerInvariant()` with the hash in the checksum file.
+3. Install for the current user:
+
+   ```powershell
+   $prefix = "$env:LOCALAPPDATA\Programs\FixStorageWindows"
+   npm install --global --prefix $prefix --no-audit --no-fund .\fix-storage-windows.tgz
+   [Environment]::SetEnvironmentVariable("Path", "$prefix;" + [Environment]::GetEnvironmentVariable("Path", "User"), "User")
+   ```
+
+The installer command above is recommended because it automates release lookup, verification, PATH deduplication, shim compatibility and post-install checks. If you install the tarball manually, run `fix-storage.cmd` when your PowerShell execution policy is restrictive, or delete `%LOCALAPPDATA%\Programs\FixStorageWindows\fix-storage.ps1` so PowerShell resolves `fix-storage.cmd`.
+
+### Run from source (development)
 
 ```powershell
 Set-Location C:\path\to\fix-storage-windows
 pnpm install --frozen-lockfile
 pnpm run build
-```
-
-Run directly:
-
-```powershell
 node bin/fix-storage.cjs --demo
 node bin/fix-storage.cjs --plain
 ```
-
-Install a user-level pnpm command:
-
-```powershell
-pnpm add --global .
-fix-storage --help
-```
-
-If pnpm reports that its global bin directory is not on `PATH`, run `pnpm setup` once and restart the terminal. No administrator PowerShell is required or recommended.
 
 ## CLI behavior
 
