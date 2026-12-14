@@ -29,7 +29,7 @@ Useful starting points:
 - `src/core/windows/trash.ts`: descriptive Recycle Bin location only
 - `src/ui/windows-app.tsx`: Windows character UI
 
-Update `docs/windows-progress.md` and relevant documentation when behavior or architecture changes.
+Update `public/windows-progress.md` and relevant documentation when behavior or architecture changes.
 
 ## Read-only rules
 

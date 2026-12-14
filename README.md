@@ -8,7 +8,11 @@ Cleanup recommendations are informational only. You decide whether to act on the
 
 ## Demo
 
-![fix-storage Windows terminal UI showing the read-only storage heatmap, category sidebar, and item list](docs/images/windows-demo.jpg)
+![fix-storage Windows terminal UI showing the read-only storage heatmap, category sidebar, and item list](public/images/windows-demo.jpg)
+
+<video src="public/images/fix-storage-promo-1080p.mp4" controls muted playsinline width="100%"></video>
+
+[Watch the promo video (1080p)](public/images/fix-storage-promo-1080p.mp4)
 
 ## Product scope
 
@@ -23,7 +27,7 @@ Cleanup recommendations are informational only. You decide whether to act on the
 - Windows PowerShell 5.1 (`powershell.exe`) for read-only CIM volume discovery
 - Windows Terminal, PowerShell, PowerShell 7, or Windows Console
 
-Runtime validation is still partial. See [WINDOWS.md](WINDOWS.md) and the [progress and validation notes](docs/windows-progress.md) before treating output as release-verified.
+Runtime validation is still partial. See [WINDOWS.md](WINDOWS.md) and the [progress and validation notes](public/windows-progress.md) before treating output as release-verified.
 
 The native Recycle Bin bridge from earlier development is archived source only. It is not reached by v1 runtime paths and is not included in the published package.
 
@@ -214,14 +218,14 @@ Windows access timestamps are not treated as last-opened dates. The interface di
 ## Documentation
 
 - [WINDOWS.md](WINDOWS.md): installation, behavior, limitations, troubleshooting, and validation requirements
-- [Architecture](docs/windows-architecture.md)
-- [Cleanup security](docs/windows-security.md)
-- [Storage categories](docs/windows-storage-categories.md)
-- [Compatibility audit](docs/windows-compatibility.md)
-- [Scanner contract](docs/scanner-contract.md)
-- [Scanner benchmark baseline](docs/scanner-benchmark.md)
-- [Rust scanner, fallback and binary delivery](docs/scanner-rust.md)
-- [Progress and implementation status](docs/windows-progress.md)
+- [Architecture](public/windows-architecture.md)
+- [Cleanup security](public/windows-security.md)
+- [Storage categories](public/windows-storage-categories.md)
+- [Compatibility audit](public/windows-compatibility.md)
+- [Scanner contract](public/scanner-contract.md)
+- [Scanner benchmark baseline](public/scanner-benchmark.md)
+- [Rust scanner, fallback and binary delivery](public/scanner-rust.md)
+- [Progress and implementation status](public/windows-progress.md)
 - [Changelog](CHANGELOG.md)
 
 ## License
