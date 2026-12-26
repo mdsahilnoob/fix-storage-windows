@@ -4,7 +4,7 @@
 #   irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
 #
 # Optional pinned version:
-#   $env:FIX_STORAGE_VERSION = "0.1.0"
+#   $env:FIX_STORAGE_VERSION = "0.1.1"
 #   irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
 #
 # The installer downloads the latest published GitHub Release assets
@@ -222,55 +222,72 @@
       'Accept' = 'application/vnd.github+json'
       'X-GitHub-Api-Version' = '2022-11-28'
     }
-    try {
-      return Invoke-RestMethod -Uri $Uri -Headers $headers -TimeoutSec 30 -ErrorAction Stop
-    } catch {
-      $ex = $_.Exception
-      $status = $null
-      $remaining = $null
-      $reset = $null
-      $response = $null
+    $maxAttempts = 3
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
       try {
-        if ($null -ne $ex -and $null -ne $ex.PSObject.Properties['Response']) { $response = $ex.Response }
-      } catch { }
-      if ($null -ne $response) {
+        return Invoke-RestMethod -Uri $Uri -Headers $headers -TimeoutSec 30 -ErrorAction Stop
+      } catch {
+        $ex = $_.Exception
+        $status = $null
+        $remaining = $null
+        $reset = $null
+        $response = $null
         try {
-          if ($null -ne $response.StatusCode) { $status = [int]$response.StatusCode }
+          if ($null -ne $ex -and $null -ne $ex.PSObject.Properties['Response']) { $response = $ex.Response }
         } catch { }
-        try {
-          $remaining = Get-HeaderValue $response.Headers 'X-RateLimit-Remaining'
-          $reset = Get-HeaderValue $response.Headers 'X-RateLimit-Reset'
-        } catch { }
-      }
-      if ($null -eq $status) {
-        $dataStatus = Get-ExceptionDataValue $ex 'FixStorageHttpStatus'
-        if ($null -ne $dataStatus) { $status = [int]$dataStatus }
-      }
-      if ($null -eq $remaining) { $remaining = Get-ExceptionDataValue $ex 'FixStorageRateRemaining' }
-      if ($null -eq $reset) { $reset = Get-ExceptionDataValue $ex 'FixStorageRateReset' }
-
-      if ($status -eq 404) {
-        throw ("No published GitHub release was found for {0}/{1} (HTTP 404). The project may not have a published release yet. Check https://github.com/{0}/{1}/releases and try again." -f $RepoOwner, $RepoName)
-      }
-      if ($status -eq 403 -or $status -eq 429) {
-        if ($status -eq 429 -or [string]$remaining -eq '0') {
-          $retry = ''
-          if ([string]$reset -match '^[0-9]+$') {
-            try {
-              $epoch = [DateTime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
-              $when = $epoch.AddSeconds([double]$reset).ToLocalTime()
-              $retry = " Try again after $($when.ToString('yyyy-MM-dd HH:mm:ss'))."
-            } catch { }
-          }
-          throw ("GitHub Releases API rate limit exceeded (HTTP {0}).{1} Set `$env:FIX_STORAGE_VERSION to a pinned version or retry later." -f $status, $retry)
+        if ($null -ne $response) {
+          try {
+            if ($null -ne $response.StatusCode) { $status = [int]$response.StatusCode }
+          } catch { }
+          try {
+            $remaining = Get-HeaderValue $response.Headers 'X-RateLimit-Remaining'
+            $reset = Get-HeaderValue $response.Headers 'X-RateLimit-Reset'
+          } catch { }
         }
-        throw ("GitHub Releases API denied the request (HTTP 403). Wait and retry, or pin a specific version with `$env:FIX_STORAGE_VERSION." )
+        if ($null -eq $status) {
+          $dataStatus = Get-ExceptionDataValue $ex 'FixStorageHttpStatus'
+          if ($null -ne $dataStatus) { $status = [int]$dataStatus }
+        }
+        if ($null -eq $remaining) { $remaining = Get-ExceptionDataValue $ex 'FixStorageRateRemaining' }
+        if ($null -eq $reset) { $reset = Get-ExceptionDataValue $ex 'FixStorageRateReset' }
+
+        if ($status -eq 404) {
+          throw ("No published GitHub release was found for {0}/{1} (HTTP 404). The project may not have a published release yet. Check https://github.com/{0}/{1}/releases and try again." -f $RepoOwner, $RepoName)
+        }
+        if ($status -eq 403 -or $status -eq 429) {
+          if ($status -eq 429 -or [string]$remaining -eq '0') {
+            $retry = ''
+            if ([string]$reset -match '^[0-9]+$') {
+              try {
+                $epoch = [DateTime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+                $when = $epoch.AddSeconds([double]$reset).ToLocalTime()
+                $retry = " Try again after $($when.ToString('yyyy-MM-dd HH:mm:ss'))."
+              } catch { }
+            }
+            throw ("GitHub Releases API rate limit exceeded (HTTP {0}).{1} Set `$env:FIX_STORAGE_VERSION to a pinned version or retry later." -f $status, $retry)
+          }
+          throw ("GitHub Releases API denied the request (HTTP 403). Wait and retry, or pin a specific version with `$env:FIX_STORAGE_VERSION." )
+        }
+
+        $retryable = ($null -eq $status) -or ($status -ge 500 -and $status -le 599)
+        if (-not $retryable) {
+          if ($null -ne $status) {
+            throw ("GitHub Releases API request failed with HTTP {0} while contacting {1}." -f $status, $Uri)
+          }
+          throw ("Could not contact the GitHub Releases API at {0}: {1}" -f $Uri, $_.Exception.Message)
+        }
+        if ($attempt -ge $maxAttempts) {
+          if ($null -ne $status) {
+            throw ("GitHub Releases API request failed with HTTP {0} after {1} attempts while contacting {2}." -f $status, $maxAttempts, $Uri)
+          }
+          throw ("Could not contact the GitHub Releases API at {0} after {1} attempts: {2}" -f $Uri, $maxAttempts, $_.Exception.Message)
+        }
+        $reason = if ($null -eq $status) { 'network error' } else { 'HTTP ' + $status }
+        Write-Notice ("GitHub Releases API request failed ({0}); retrying in {1} second(s)..." -f $reason, $attempt)
+        Start-Sleep -Seconds $attempt
       }
-      if ($null -ne $status) {
-        throw ("GitHub Releases API request failed with HTTP {0} while contacting {1}." -f $status, $Uri)
-      }
-      throw ("Could not contact the GitHub Releases API at {0}: {1}" -f $Uri, $_.Exception.Message)
     }
+    throw ("Could not contact the GitHub Releases API at {0}." -f $Uri)
   }
 
   function Resolve-Release {
@@ -280,7 +297,7 @@
       $rawVersion = $PinnedInput.Trim()
       if ($rawVersion.StartsWith('v') -or $rawVersion.StartsWith('V')) { $rawVersion = $rawVersion.Substring(1) }
       if (-not [regex]::IsMatch($rawVersion, $VersionPattern)) {
-        throw ("Invalid FIX_STORAGE_VERSION '{0}'. Use a version such as 0.1.0." -f $PinnedInput)
+        throw ("Invalid FIX_STORAGE_VERSION '{0}'. Use a version such as 0.1.1." -f $PinnedInput)
       }
       $expectedTag = 'v' + $rawVersion
       $release = Invoke-GitHubGet ($ApiBase + '/releases/tags/' + $expectedTag)
@@ -595,6 +612,16 @@
     if ($demoCode -ne 0 -or $demoOutput -notmatch 'READ-ONLY') {
       throw ("fix-storage --demo failed (exit code {0}). Output: {1}" -f $demoCode, $demoOutput.Trim())
     }
+    $versionRun = Invoke-NativeCapture -FilePath $shim -Arguments @('--version')
+    $versionOutput = $versionRun.Output.Trim()
+    if ($versionRun.ExitCode -ne 0 -or $versionOutput -notmatch ('^fix-storage-windows\s+' + [regex]::Escape($ExpectedVersion) + '$')) {
+      throw ("fix-storage --version failed (exit code {0}). Expected fix-storage-windows {1}, got: {2}" -f $versionRun.ExitCode, $ExpectedVersion, $versionOutput)
+    }
+    $doctorRun = Invoke-NativeCapture -FilePath $shim -Arguments @('--doctor')
+    $doctorOutput = $doctorRun.Output
+    if ($doctorRun.ExitCode -ne 0 -or $doctorOutput -notmatch 'READ-ONLY' -or $doctorOutput.IndexOf($packageDir, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+      throw ("fix-storage --doctor failed (exit code {0}). Output: {1}" -f $doctorRun.ExitCode, $doctorOutput.Trim())
+    }
 
     $sources = @(Get-CommandSources 'fix-storage')
     $resolved = $null
@@ -646,7 +673,7 @@
   $tempDir = $null
   $installRoot = $null
   $createdInstallRoot = $false
-  $installStarted = $false
+  $npmInstallCompleted = $false
 
   try {
     Write-Host ''
@@ -670,6 +697,11 @@
     $existingVersion = Get-ExistingPackageVersion $installRoot
     if (-not [string]::IsNullOrWhiteSpace($existingVersion)) {
       Write-Notice ("Existing installation detected: fix-storage-windows {0}" -f $existingVersion)
+    } else {
+      $existingPackageDir = Join-Paths3 $installRoot 'node_modules' 'fix-storage-windows'
+      if (Test-Path -LiteralPath $existingPackageDir -PathType Container) {
+        Write-WarnLine ("Existing directory '{0}' is incomplete or not a verified fix-storage-windows package; npm will replace it." -f $existingPackageDir)
+      }
     }
 
     $competingBefore = @()
@@ -733,8 +765,9 @@
     Write-Ok ("Release archive identity confirmed: fix-storage-windows {0}" -f $version)
 
     Write-Step 'Installing with npm for the current user'
-    $installStarted = $true
+    Write-Notice 'Installing dependencies with npm; this may take a moment...'
     Invoke-NpmInstall -NpmPath $npm.Path -Prefix $installRoot -TarballPath $tarballPath
+    $npmInstallCompleted = $true
     Write-Ok 'npm installation finished'
     $removedPs1Shim = Remove-BlockingPowerShellShim -Prefix $installRoot
     if ($removedPs1Shim) {
@@ -756,9 +789,12 @@
     $verification = Test-InstalledPackage -Prefix $installRoot -ExpectedVersion $version
     Write-Ok 'fix-storage --help succeeded'
     Write-Ok 'fix-storage --demo succeeded (synthetic data only; no disk scan)'
+    Write-Ok 'fix-storage --version succeeded'
+    Write-Ok 'fix-storage --doctor succeeded'
     Write-Ok ("Command resolves to: {0}" -f $verification.ResolvedCommand)
 
     $sourcesAfter = @(Get-CommandSources 'fix-storage')
+    $otherSourcesAfter = @($sourcesAfter | Where-Object { -not (Test-PathUnderRoot $_ $installRoot) })
     $sessionFirst = $null
     if ($sourcesAfter.Count -gt 0) { $sessionFirst = $sourcesAfter[0] }
     $newTerminalPath = ''
@@ -788,14 +824,12 @@
     Write-Host ("  npm:               {0} ({1})" -f $npm.Version, $npm.Path)
     Write-Host ("  Rust scanner:      {0}" -f $verification.RustStatus)
     Write-Host ''
-    if ($competingBefore.Count -gt 0 -or $sourcesAfter.Count -gt 1) {
+    if ($competingBefore.Count -gt 0 -or $otherSourcesAfter.Count -gt 0) {
       Write-Host 'Other fix-storage commands detected:'
       $listed = 0
-      foreach ($source in $sourcesAfter) {
-        if (-not (Test-PathUnderRoot $source $installRoot)) {
-          Write-Host ('  - ' + $source)
-          $listed++
-        }
+      foreach ($source in $otherSourcesAfter) {
+        Write-Host ('  - ' + $source)
+        $listed++
       }
       if ($listed -eq 0) {
         foreach ($source in $competingBefore) { Write-Host ('  - ' + $source) }
@@ -816,10 +850,11 @@
     Write-Host 'Run:'
     Write-Host '  fix-storage --help'
     Write-Host '  fix-storage --demo'
+    Write-Host '  fix-storage --version'
     Write-Host ''
     Write-Host 'Update (same command, re-run any time):'
     Write-Host '  irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex'
-    Write-Host 'Pin a version by setting $env:FIX_STORAGE_VERSION = "0.1.0" before running it.'
+    Write-Host 'Pin a version by setting $env:FIX_STORAGE_VERSION = "<version>" before running it.'
     Write-Host ''
     Write-Host 'Uninstall:'
     Write-Host '  irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/uninstall.ps1 | iex'
@@ -834,9 +869,8 @@
     if ($null -ne $tempDir -and (Test-Path -LiteralPath $tempDir)) {
       Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
-    if ((-not $installStarted) -and $createdInstallRoot -and $null -ne $installRoot -and (Test-Path -LiteralPath $installRoot)) {
-      $left = @(Get-ChildItem -LiteralPath $installRoot -Force -ErrorAction SilentlyContinue)
-      if ($left.Count -eq 0) { Remove-Item -LiteralPath $installRoot -Force -ErrorAction SilentlyContinue }
+    if ((-not $npmInstallCompleted) -and $createdInstallRoot -and $null -ne $installRoot -and (Test-Path -LiteralPath $installRoot)) {
+      Remove-Item -LiteralPath $installRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
   }
 }

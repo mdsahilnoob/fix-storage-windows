@@ -87,6 +87,21 @@ jobs:
           if (-not ($paths -contains 'bin/rust/fix-storage-scanner-rust.exe')) { throw "package is missing the Rust scanner" }
           if (-not ($paths -contains 'bin/rust/manifest.json')) { throw "package is missing the Rust manifest" }
           if (-not ($paths -match '^dist/')) { throw "package is missing dist/" }
+  installer:
+    name: Windows installer (PowerShell 5.1 + 7)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 11.29.0
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run build
       - name: Installer and uninstaller tests (Windows PowerShell 5.1)
         shell: pwsh
         run: |

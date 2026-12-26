@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-27
+
+**Windows port public beta. Runtime validation remains partial (see [WINDOWS.md](WINDOWS.md)).**
+
+**v1 is a read-only storage analysis and cleanup recommendation application. Automated cleanup is no longer supported on any platform. No hidden cleanup mode or activation flag exists.**
+
+### Added
+
+- `fix-storage --version` prints the installed fix-storage-windows version and exits without loading application modules.
+- `fix-storage --doctor` prints version, install directory, Node.js, platform, bundled scanner location and read-only mode diagnostics for bug reports.
+- Help output now includes `--version`, `--doctor` and update/uninstall guidance.
+- The installer retries transient GitHub Releases API failures (network errors and HTTP 5xx) up to three attempts before stopping.
+- The release workflow creates a GitHub build-provenance attestation for `fix-storage-windows.tgz` and verifies the published archive, checksum file and attestation after publishing.
+- CI runs installer/uninstaller tests in a dedicated Windows job once instead of repeating them in every Node build-matrix job.
+
+### Fixed
+
+- The installer no longer prints an empty “Other fix-storage commands detected” section on clean installs; only commands outside the dedicated installation prefix are treated as competitors.
+- The uninstaller now counts owned shims removed by `npm uninstall` and reports the accurate removed-shim total instead of showing `0`.
+- Release notes substitute the current release version into the pinned-version command instead of always showing `0.1.0`.
+
+### Changed
+
+- The installer prints a progress notice during npm dependency installation, rolls back a newly created dedicated prefix if npm installation fails, warns about incomplete or unrecognized pre-existing package directories, and verifies `fix-storage --version` after installation.
+- README documentation assets and progress links use absolute GitHub URLs so they render from the npm package page, and release verification documents GitHub artifact attestations alongside SHA-256 checksums.
+- Installer tests cover transient API retry, persistent API failure, incomplete existing package warnings, prefix rollback on npm failure, clean-install competing-command output, version checks, and uninstaller shim summaries.
+
 ## [0.1.0] - 2026-12-15
 
 **Windows port public beta. Runtime validation remains partial (see [WINDOWS.md](WINDOWS.md)).**
@@ -79,5 +106,6 @@ The sections below are inherited from the upstream `fix-storage` baseline for at
 - `--dry-run`, `--demo`, `--plain` and `--json` modes.
 - `curl | sh` installer with `--version` and `--uninstall`.
 
-[Unreleased]: https://github.com/mdsahilnoob/fix-storage-windows/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/mdsahilnoob/fix-storage-windows/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/mdsahilnoob/fix-storage-windows/releases/tag/v0.1.1
 [0.1.0]: https://github.com/mdsahilnoob/fix-storage-windows/releases/tag/v0.1.0

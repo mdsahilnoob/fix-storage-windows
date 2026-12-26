@@ -18,6 +18,10 @@ The application does not:
 
 There is no hidden cleanup mode or activation flag. Cleanup recommendations are informational and must be acted on, if at all, outside the application.
 
+## Release verification
+
+Releases publish `fix-storage-windows.tgz` with a `fix-storage-windows.tgz.sha256` checksum and a GitHub build-provenance attestation. SHA-256 detects corrupted or mismatched downloads; it is not independent proof of publisher identity if both assets were compromised. The attestation ties the archive to the tagged GitHub Actions release workflow and can be checked with `gh attestation verify fix-storage-windows.tgz --repo mdsahilnoob/fix-storage-windows`. The remote `install.ps1` and `uninstall.ps1` scripts live on `main` and are not covered by the archive attestation; inspect them before running if you need to review the code first.
+
 ## Reporting
 
 Report any suspected filesystem modification, hidden destructive feature, protected-path bypass, or misleading cleanup claim as a security issue. Include Windows build, Node.js version, command or workflow, and the path shape involved. Do not include private file contents.

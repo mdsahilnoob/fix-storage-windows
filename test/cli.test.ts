@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const bin = join(import.meta.dir, "..", "bin", "fix-storage.cjs");
+const root = join(import.meta.dir, "..");
+const bin = join(root, "bin", "fix-storage.cjs");
+const packageJson = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string };
 const runs: Array<ReturnType<typeof spawnSync>> = [];
 
 function run(args: string[]) {
@@ -28,6 +31,8 @@ const cleanupForms: string[][] = [
   ["--json", "--clean"],
   ["--drive", "C:", "--remove"],
   ["--clean=value"],
+  ["--version", "--clean"],
+  ["--doctor", "--delete"],
 ];
 
 test("every cleanup form is rejected with exit code 2 before other work", () => {
@@ -91,4 +96,27 @@ test("help alone still exits successfully and describes read-only mode", () => {
   expect(result.status).toBe(0);
   expect(result.stdout).toContain("READ-ONLY storage analysis");
   expect(result.stdout).toContain("No files are deleted");
+  expect(result.stdout).toContain("--version");
+  expect(result.stdout).toContain("--doctor");
+  expect(result.stdout).toContain("uninstall.ps1");
+});
+
+test("--version prints the installed package version and exits successfully", () => {
+  const result = run(["--version"]);
+  expect(result.status).toBe(0);
+  expect(String(result.stdout).trim()).toBe(`fix-storage-windows ${packageJson.version}`);
+  expect(String(result.stderr)).toBe("");
+});
+
+test("--doctor prints read-only diagnostics with version, install path and runtime details", () => {
+  const result = run(["--doctor"]);
+  expect(result.status).toBe(0);
+  const output = String(result.stdout);
+  expect(output).toContain(`fix-storage-windows ${packageJson.version}`);
+  expect(output).toContain(`Install directory: ${root}`);
+  expect(output).toMatch(/Node\.js: v\d+\.\d+\.\d+/);
+  expect(output).toContain(`Platform: ${process.platform} ${process.arch}`);
+  expect(output).toContain("Bundled Rust scanner:");
+  expect(output).toContain("READ-ONLY");
+  expect(String(result.stderr)).toBe("");
 });

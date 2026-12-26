@@ -139,6 +139,17 @@ try {
   if ($demoOutput -notmatch 'READ-ONLY') { Fail 'demo output is missing the READ-ONLY notice' }
   if ($demoOutput -notmatch '261\.2 GB') { Fail 'demo output did not contain synthetic demo data' }
 
+  $versionOutput = (& $shim --version 2>&1 | Out-String).Trim()
+  $versionCode = $LASTEXITCODE
+  if ($versionCode -ne 0) { Fail "fix-storage --version exited $versionCode" }
+  if ($versionOutput -cne ("fix-storage-windows " + $version)) { Fail "unexpected --version output: $versionOutput" }
+
+  $doctorOutput = (& $shim --doctor 2>&1 | Out-String)
+  $doctorCode = $LASTEXITCODE
+  if ($doctorCode -ne 0) { Fail "fix-storage --doctor exited $doctorCode" }
+  if ($doctorOutput -notmatch 'READ-ONLY') { Fail 'doctor output is missing the READ-ONLY notice' }
+  if ($doctorOutput.IndexOf($packageDir, [StringComparison]::OrdinalIgnoreCase) -lt 0) { Fail 'doctor output is missing the installed package directory' }
+
   $rustDir = [IO.Path]::Combine([IO.Path]::Combine($packageDir, 'bin'), 'rust')
   $scanner = [IO.Path]::Combine($rustDir, 'fix-storage-scanner-rust.exe')
   $manifestPath = [IO.Path]::Combine($rustDir, 'manifest.json')

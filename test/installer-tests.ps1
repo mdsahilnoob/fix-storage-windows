@@ -234,6 +234,15 @@ if ($env:FIX_STORAGE_TEST_MOCK_NETWORK -eq '1') {
     param([string]$Uri, [hashtable]$Headers, [int]$TimeoutSec)
     if ($env:FIX_STORAGE_TEST_REQUEST_LOG) { [IO.File]::AppendAllText($env:FIX_STORAGE_TEST_REQUEST_LOG, $Uri + "`n") }
     $mode = $env:FIX_STORAGE_TEST_API_MODE
+    if ($mode -eq 'transient-then-ok') {
+      if (-not $env:FIX_STORAGE_TEST_REQUEST_LOG) { throw 'transient-then-ok test requires FIX_STORAGE_TEST_REQUEST_LOG' }
+      $apiCalls = @([IO.File]::ReadAllLines($env:FIX_STORAGE_TEST_REQUEST_LOG)).Count
+      if ($apiCalls -le 1) {
+        $ex = New-Object System.Net.WebException('Service Unavailable')
+        $ex.Data['FixStorageHttpStatus'] = 503
+        throw $ex
+      }
+    }
     if ($mode -eq 'http404') {
       $ex = New-Object System.Net.WebException('Not Found')
       $ex.Data['FixStorageHttpStatus'] = 404
@@ -467,6 +476,28 @@ try {
     Assert-Match $result.Output 'Try again after|retry later|pinned version' 'rate limit message should suggest when or how to retry'
   }
 
+  Invoke-Test 'transient GitHub API failure is retried and then succeeds' {
+    Set-TestUserPath $BaselineUserPath
+    $local = New-TestLocalData
+    $prefix = Get-PrefixForLocalData $local
+    $reqLog = Join-Path $TmpRoot ('retry-request-' + [guid]::NewGuid().ToString('N') + '.log')
+    $envTable = New-ChildEnv -LocalAppData $local -ApiMode 'transient-then-ok' -RequestLog $reqLog
+    $result = Invoke-Harness $envTable
+    Assert-Equal 0 $result.ExitCode ("transient API retry install failed: " + $result.Output)
+    Assert-Match $result.Output 'GitHub Releases API request failed \(HTTP 503\); retrying in 1 second\(s\)' 'transient retry notice missing'
+    Assert-Match $result.Output ('Latest stable release: v' + [regex]::Escape($script:FixtureVersion)) 'latest release line missing after retry'
+    $requests = @([IO.File]::ReadAllLines($reqLog))
+    Assert-True ($requests.Count -ge 2) 'installer should retry the GitHub API request'
+    Assert-Equal ($prefix + ';' + $BaselineUserPath) (Get-TestUserPath) 'PATH mismatch after retried install'
+  }
+
+  Invoke-Test 'persistent GitHub API server error fails after retries and cleans up' {
+    $local = New-TestLocalData
+    $result = Invoke-FailureScenario -Overrides @{ 'FIX_STORAGE_TEST_API_MODE' = 'server-error' } -Pattern 'GitHub Releases API request failed with HTTP 500 after 3 attempts' -Local $local -ExpectNoInstallRoot
+    Assert-Match $result.Output 'retrying in 1 second\(s\)' 'first retry attempt was not reported'
+    Assert-Match $result.Output 'retrying in 2 second\(s\)' 'second retry attempt was not reported'
+  }
+
   Invoke-Test 'missing required release asset is rejected' {
     $local = New-TestLocalData
     Invoke-FailureScenario -Overrides @{ 'FIX_STORAGE_TEST_API_MODE' = 'missing-checksum-asset' } -Pattern "missing required asset 'fix-storage-windows\.tgz\.sha256'" -Local $local -ExpectNoInstallRoot | Out-Null
@@ -521,12 +552,21 @@ try {
     Assert-True (-not (Test-Path -LiteralPath $log)) 'invalid pinned version should not call the GitHub API'
   }
 
-  Invoke-Test 'failed npm install reports failure, leaves PATH unchanged and cleans temporary files' {
+  Invoke-Test 'incomplete existing package directory warns and is preserved on failure' {
+    $local = New-TestLocalData
+    $prefix = Get-PrefixForLocalData $local
+    $incomplete = Join-Path $prefix 'node_modules\fix-storage-windows'
+    [void][IO.Directory]::CreateDirectory($incomplete)
+    [IO.File]::WriteAllText((Join-Path $incomplete 'package.json'), '{not-json', [Text.Encoding]::ASCII)
+    Invoke-FailureScenario -Overrides @{ 'FIX_STORAGE_TEST_API_MODE' = 'http404' } -Pattern 'incomplete or not a verified fix-storage-windows package' -Local $local | Out-Null
+    Assert-True (Test-Path -LiteralPath $incomplete -PathType Container) 'pre-existing incomplete directory must not be deleted on failure'
+  }
+
+  Invoke-Test 'failed npm install reports failure, rolls back new prefix, leaves PATH unchanged and cleans temporary files' {
     $local = New-TestLocalData
     $fake = New-FakeBin -NodeVersionLine 'v24.0.0' -FailNpmInstall
-    $result = Invoke-FailureScenario -Overrides @{ 'Path' = ($fake + ';' + $SystemOnlyPath) } -Pattern 'npm install failed with exit code 1' -Local $local
-    $prefix = Get-PrefixForLocalData $local
-    Assert-True (-not (Test-Path -LiteralPath (Join-Path $prefix 'node_modules\fix-storage-windows\package.json'))) 'failed npm install must not leave an installed package'
+    $result = Invoke-FailureScenario -Overrides @{ 'Path' = ($fake + ';' + $SystemOnlyPath) } -Pattern 'npm install failed with exit code 1' -Local $local -ExpectNoInstallRoot
+    Assert-Match $result.Output 'Installing dependencies with npm; this may take a moment' 'npm progress notice missing'
     $after = Get-TempInstallDirs
     foreach ($dir in $after) { if ($originalTempInstallDirs -notcontains $dir) { throw ("installer left a temporary directory behind: " + $dir) } }
   }
@@ -547,6 +587,8 @@ try {
     Assert-Match $result.Output 'Release archive identity confirmed' 'archive identity confirmation missing'
     Assert-Match $result.Output 'fix-storage --help succeeded' 'help verification missing'
     Assert-Match $result.Output 'fix-storage --demo succeeded' 'demo verification missing'
+    Assert-Match $result.Output 'fix-storage --version succeeded' 'version verification missing'
+    Assert-Match $result.Output 'fix-storage --doctor succeeded' 'doctor verification missing'
     Assert-Match $result.Output 'Prepared fix-storage\.cmd shim \(works with any PowerShell execution policy\)' 'PowerShell shim compatibility step missing'
     Assert-Match $result.Output 'Command resolves to: .*fix-storage\.cmd' 'resolved command should be the cmd shim'
     Assert-Match $result.Output 'Rust scanner:\s+verified' 'Rust scanner verification missing'
@@ -574,6 +616,9 @@ try {
     Assert-Equal 0 $demo.ExitCode ("fix-storage --demo failed in a new terminal: " + $demo.Output)
     Assert-Match $demo.Output 'READ-ONLY' 'new terminal demo output missing READ-ONLY'
     Assert-Match $demo.Output '261\.2 GB' 'new terminal demo output missing synthetic demo data'
+    $versionResult = Invoke-NewTerminalCommand -PathValue $newTerminalPath -CommandText 'fix-storage --version'
+    Assert-Equal 0 $versionResult.ExitCode ("fix-storage --version failed in a new terminal: " + $versionResult.Output)
+    Assert-Match $versionResult.Output ('^fix-storage-windows ' + [regex]::Escape($script:FixtureVersion)) 'new terminal --version output mismatch'
 
     $script:Lifecycle = @{ Local = $local; Prefix = $prefix; CompetingDir = $competingDir }
   }
@@ -588,6 +633,8 @@ try {
     $result = Invoke-Harness $envTable
     Assert-Equal 0 $result.ExitCode ("repeat installer failed: " + $result.Output)
     Assert-Match $result.Output 'reinstalled \(already up to date\)' 'repeat install did not report up-to-date state'
+    Assert-True ($result.Output -notmatch 'Other fix-storage commands detected') 'clean reinstall must not report competing commands'
+    Assert-Match $result.Output 'Command resolves to: .*fix-storage\.cmd' 'repeat install should resolve the cmd shim'
     Assert-Equal $seeded (Get-TestUserPath) 'repeat install must not add a duplicate or rewrite existing PATH entries'
     $entries = @((Get-TestUserPath) -split ';' | Where-Object { $_ -match 'FixStorageWindows' })
     Assert-Equal 1 $entries.Count 'PATH contains duplicate installation entries'
@@ -643,6 +690,8 @@ try {
     Assert-True (Test-Path -LiteralPath $userReport -PathType Leaf) 'user report file was deleted'
     Assert-True (Test-Path -LiteralPath $prefix -PathType Container) 'install directory with other contents was deleted'
     Assert-Match $result.Output 'other items|not deleted|Keeping the installation directory in PATH' 'unexpected-contents warning missing'
+    Assert-Match $result.Output 'Removed 3 owned command shim\(s\) with the npm package' 'npm-removed shim notice missing'
+    Assert-Match $result.Output 'Shims removed:\s+3' 'uninstall shim summary should include npm-removed shims'
     Assert-True ((Get-TestUserPath).IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0) 'PATH entry should be kept while other items remain'
 
     $customShim = Join-Path $prefix 'fix-storage.cmd'
@@ -684,6 +733,7 @@ try {
     Assert-Equal 0 $result.ExitCode ("uninstall fallback failed: " + $result.Output)
     Assert-Match $result.Output 'npm uninstall failed \(exit code 1\); removing the verified package directory directly' 'fallback warning missing'
     Assert-Match $result.Output 'simulated warning' 'npm stderr output was not included in the fallback warning'
+    Assert-Match $result.Output 'Shims removed:\s+2' 'fallback uninstall shim summary mismatch'
     Assert-True (-not (Test-Path -LiteralPath $prefix)) 'prefix was not removed by direct fallback'
     Assert-Equal $BaselineUserPath (Get-TestUserPath) 'PATH was not restored after fallback uninstall'
   }
@@ -698,6 +748,9 @@ try {
     $result = Invoke-Harness $envTable
     Assert-Equal 0 $result.ExitCode ("pinned install failed: " + $result.Output)
     Assert-Match $result.Output ('Pinned release: v' + [regex]::Escape($script:FixtureVersion)) 'pinned release line missing'
+    Assert-True ($result.Output -notmatch 'Other fix-storage commands detected') 'clean pinned install must not report competing commands'
+    Assert-Match $result.Output 'fix-storage --version succeeded' 'pinned install version verification missing'
+    Assert-Match $result.Output 'fix-storage --doctor succeeded' 'pinned install doctor verification missing'
     $requests = [IO.File]::ReadAllText($reqLog)
     Assert-Match $requests ('/repos/mdsahilnoob/fix-storage-windows/releases/tags/v' + [regex]::Escape($script:FixtureVersion)) 'pinned install did not use the tag endpoint'
     $downloads = [IO.File]::ReadAllText($dlLog)
@@ -710,6 +763,7 @@ try {
     $uninstallResult = Invoke-Harness $uninstallEnv
     Assert-Equal 0 $uninstallResult.ExitCode ("uninstall without npm failed: " + $uninstallResult.Output)
     Assert-Match $uninstallResult.Output 'npm was not found|directly' 'manual fallback notice missing'
+    Assert-Match $uninstallResult.Output 'Shims removed:\s+2' 'manual uninstall shim summary mismatch'
     Assert-True (-not (Test-Path -LiteralPath $prefix)) 'pinned installation directory was not removed'
     Assert-Equal $BaselineUserPath (Get-TestUserPath) 'PATH was not restored after pinned uninstall'
   }

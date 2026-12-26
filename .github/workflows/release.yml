@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -93,6 +95,11 @@ jobs:
           & .\tools\smoke-installed-package.ps1 -TarballPath .\fix-storage-windows.tgz -ExpectedVersion $version
           if (-not $?) { throw "package smoke test failed" }
 
+      - name: Attest release archive provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: fix-storage-windows.tgz
+
       - name: Installer tests (Windows PowerShell 5.1)
         shell: pwsh
         env:
@@ -131,7 +138,7 @@ jobs:
           }
           if ($notes.Count -eq 0) { throw "CHANGELOG.md section for $version is empty" }
           $notes | Set-Content -LiteralPath 'notes.md'
-          @'
+          $footer = @'
 
           ### Install or update (PowerShell)
 
@@ -144,14 +151,16 @@ jobs:
           After installation:
 
           ```powershell
+          fix-storage --version
+          fix-storage --doctor
           fix-storage --help
           fix-storage --demo
           ```
 
-          Update by running the same install command again. To pin a version:
+          Update by running the same install command again. To pin this version:
 
           ```powershell
-          $env:FIX_STORAGE_VERSION = "0.1.0"
+          $env:FIX_STORAGE_VERSION = "__VERSION__"
           irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
           ```
 
@@ -161,13 +170,45 @@ jobs:
           irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/uninstall.ps1 | iex
           ```
 
-          The archive and its SHA-256 remain attached to this release for manual installation or inspection. SHA-256 verification detects corrupted or mismatched downloads; it is not independent proof of publisher identity if both release assets were compromised.
+          The archive and its SHA-256 remain attached to this release for manual installation or inspection. SHA-256 verification detects corrupted or mismatched downloads; it is not independent proof of publisher identity if both release assets were compromised. The archive is also covered by a GitHub build-provenance attestation; with GitHub CLI installed, verify a downloaded archive with:
+
+          ```powershell
+          gh attestation verify fix-storage-windows.tgz --repo mdsahilnoob/fix-storage-windows
+          ```
 
           **READ-ONLY MODE - NO FILES WILL BE MODIFIED.** Runtime validation remains partial; see WINDOWS.md before treating output as release-verified.
-          '@ | Add-Content -LiteralPath 'notes.md'
+          '@
+          $footer.Replace('__VERSION__', $version) | Add-Content -LiteralPath 'notes.md'
 
       - name: Publish the GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$env:GITHUB_REF_NAME" fix-storage-windows.tgz fix-storage-windows.tgz.sha256 --title "fix-storage-windows $env:GITHUB_REF_NAME" --notes-file notes.md
+
+      - name: Verify published release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'release-verify'
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          foreach ($asset in @('fix-storage-windows.tgz', 'fix-storage-windows.tgz.sha256')) {
+            gh release download "$env:GITHUB_REF_NAME" --repo "$env:GITHUB_REPOSITORY" --pattern $asset --dir $dir
+            if ($LASTEXITCODE -ne 0) { throw "Could not download published asset $asset" }
+          }
+          $localHash = (Get-FileHash -LiteralPath 'fix-storage-windows.tgz' -Algorithm SHA256).Hash.ToLowerInvariant()
+          $remoteHash = (Get-FileHash -LiteralPath (Join-Path $dir 'fix-storage-windows.tgz') -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($localHash -ne $remoteHash) { throw "Published archive does not match the locally built archive" }
+          $localSum = (Get-Content -LiteralPath 'fix-storage-windows.tgz.sha256' -Raw).Trim()
+          $remoteSum = (Get-Content -LiteralPath (Join-Path $dir 'fix-storage-windows.tgz.sha256') -Raw).Trim()
+          if ($remoteSum -ne $localSum) { throw "Published checksum file does not match the locally generated checksum" }
+          if ($remoteSum -ne "$remoteHash  fix-storage-windows.tgz") { throw "Published checksum does not match the published archive" }
+
+      - name: Verify release attestation
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify fix-storage-windows.tgz --repo "$env:GITHUB_REPOSITORY"
+          if ($LASTEXITCODE -ne 0) { throw "Release attestation verification failed" }

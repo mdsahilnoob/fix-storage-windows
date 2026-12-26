@@ -199,6 +199,8 @@
     $packageDir = [IO.Path]::Combine($nodeModulesDir, $PackageName)
     $removedPackage = $false
     $removedShims = @()
+    $ownedShimsBefore = @()
+    $removedOwnedShimCount = 0
     $removedPrefix = $false
     $removedUserEntries = 0
     $unexpected = @()
@@ -215,6 +217,10 @@
         $unexpected += $packageDir
         Write-WarnLine ("The package directory '{0}' is not {1}; it will not be removed." -f $packageDir, $PackageName)
       }
+    }
+    foreach ($shimName in $ShimNames) {
+      $shimPath = [IO.Path]::Combine($installRoot, $shimName)
+      if (Test-OwnedShim $shimPath) { $ownedShimsBefore += $shimPath }
     }
 
     if ($packageExists -and $packageIdentity -ceq $PackageName) {
@@ -271,7 +277,12 @@
         Write-WarnLine ("'{0}' does not look like a {1} shim and was left in place." -f $shimPath, $PackageName)
       }
     }
-    if ($removedShims.Count -eq 0) { Write-Notice 'No fix-storage command shims needed removal.' }
+    $removedOwnedShimCount = @($ownedShimsBefore | Where-Object { -not (Test-Path -LiteralPath $_) }).Count
+    if ($removedOwnedShimCount -eq 0) {
+      Write-Notice 'No fix-storage command shims were present to remove.'
+    } elseif ($removedOwnedShimCount -gt $removedShims.Count) {
+      Write-Ok ("Removed {0} owned command shim(s) with the npm package" -f ($removedOwnedShimCount - $removedShims.Count))
+    }
 
     Write-Step 'Cleaning the dedicated installation directory'
     if (Test-Path -LiteralPath $nodeModulesDir -PathType Container) {
@@ -309,14 +320,14 @@
     }
 
     Write-Host ''
-    $didWork = $removedPackage -or ($removedShims.Count -gt 0) -or $removedPrefix -or ($removedUserEntries -gt 0)
+    $didWork = $removedPackage -or ($removedOwnedShimCount -gt 0) -or $removedPrefix -or ($removedUserEntries -gt 0)
     if ($didWork) {
       Write-Host 'fix-storage-windows uninstall complete.' -ForegroundColor Green
     } else {
       Write-Host 'Nothing was removed (no installed fix-storage-windows package, owned shims, or PATH entry were found).' -ForegroundColor Yellow
     }
     Write-Host ("  Package removed: {0}" -f $removedPackage)
-    Write-Host ("  Shims removed:   {0}" -f $removedShims.Count)
+    Write-Host ("  Shims removed:   {0}" -f $removedOwnedShimCount)
     Write-Host ("  Install dir:     {0}" -f $(if (Test-Path -LiteralPath $installRoot) { 'kept (contains other items)' } else { 'removed' }))
     Write-Host ("  PATH entries removed: {0}" -f $removedUserEntries)
     if ($unexpected.Count -gt 0) {

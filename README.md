@@ -25,6 +25,8 @@ fix-storage
 Other commands:
 
 ```powershell
+fix-storage --version
+fix-storage --doctor
 fix-storage --help
 fix-storage --demo
 fix-storage --plain
@@ -37,11 +39,11 @@ Start with `--demo` if you want to see the interface without scanning your real 
 The installer:
 
 1. Checks for 64-bit Windows and Node.js 22+ with npm. It never installs or upgrades Node.js automatically.
-2. Resolves the latest published stable GitHub Release for `mdsahilnoob/fix-storage-windows`.
+2. Resolves the latest published stable GitHub Release for `mdsahilnoob/fix-storage-windows`, retrying transient network/HTTP 5xx failures up to three attempts.
 3. Downloads `fix-storage-windows.tgz` and `fix-storage-windows.tgz.sha256`.
 4. Verifies the archive size, SHA-256 checksum, package name and package version.
-5. Installs the package for the current user with npm into `%LOCALAPPDATA%\Programs\FixStorageWindows`.
-6. Adds that directory to the current user PATH and verifies `fix-storage --help` and `fix-storage --demo`.
+5. Installs the package for the current user with npm into `%LOCALAPPDATA%\Programs\FixStorageWindows`. If npm fails while creating a new installation directory, the installer removes that new directory and leaves PATH unchanged.
+6. Adds that directory to the current user PATH and verifies `fix-storage --help`, `fix-storage --demo`, `fix-storage --version` and `fix-storage --doctor`.
 
 No administrator rights are requested. Machine-wide PATH and settings are not changed. If another `fix-storage` command already exists (for example from a pnpm or npm global install), the installer reports it, does not remove it, and explains which command takes precedence.
 
@@ -57,6 +59,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
 SHA-256 verification detects corrupted or mismatched downloads. It is not independent proof of publisher identity if both release assets were compromised. The installer downloads only from the fixed GitHub repository `mdsahilnoob/fix-storage-windows` and validates release asset URLs before downloading.
 
+The release archive is also covered by a GitHub build-provenance attestation created by the release workflow. After manually downloading `fix-storage-windows.tgz`, you can verify it with the GitHub CLI (`gh`):
+
+```powershell
+gh attestation verify fix-storage-windows.tgz --repo mdsahilnoob/fix-storage-windows
+```
+
+The attestation covers the release archive built by the tagged workflow; it does not cover the `install.ps1` or `uninstall.ps1` script text fetched from `main`.
+
 ### Update, pinned version, and uninstall
 
 Re-run the same install command at any time to update to the latest stable release. Existing installations are upgraded in place without adding duplicate PATH entries:
@@ -68,7 +78,7 @@ irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/insta
 Pin a specific published version:
 
 ```powershell
-$env:FIX_STORAGE_VERSION = "0.1.0"
+$env:FIX_STORAGE_VERSION = "0.1.1"
 irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
 ```
 
@@ -85,9 +95,12 @@ The uninstaller removes only the `fix-storage-windows` package and its owned com
 - **Install location:** `%LOCALAPPDATA%\Programs\FixStorageWindows` (package under `node_modules\fix-storage-windows`, command shims in the install root).
 - **PATH:** only the current user's PATH is updated. The installer places the installation directory at the front of the user PATH so the new `fix-storage` resolves first, and updates the current PowerShell session where possible. Open a new terminal if another already-open window does not recognize the command.
 - **PowerShell execution policy:** npm generates a `fix-storage.ps1` shim that PowerShell prefers over `fix-storage.cmd` when both are in the same directory. That script can be blocked under restrictive execution policies, so the installer removes only that npm-generated `.ps1` shim and uses `fix-storage.cmd`, which works without changing your execution policy. If you install the tarball manually with npm, run `fix-storage.cmd` under a restrictive policy or remove the `.ps1` shim yourself.
-- **More than one fix-storage:** the installer never uninstalls competing pnpm/npm/global installations. It prints their paths and explains which one takes precedence in the current session and in new terminals.
+- **More than one fix-storage:** the installer never uninstalls competing pnpm/npm/global installations. It prints their paths and explains which one takes precedence in the current session and in new terminals. Only commands outside the dedicated install directory are treated as competitors.
+- **Check installed version and diagnostics:** run `fix-storage --version` for the installed version, or `fix-storage --doctor` for version, install directory, Node.js, platform and bundled scanner location.
 - **No published release / 404:** the installer stops and points to the GitHub Releases page. Nothing is installed.
 - **GitHub API rate limit:** wait for the reset time or set `FIX_STORAGE_VERSION` to a specific published version and try again.
+- **Transient API or network failure:** the installer retries network errors and HTTP 5xx responses up to three attempts before stopping.
+- **Failed npm install:** a newly created installation directory is removed and PATH is left unchanged; run the installer again to retry. If an older installation directory was incomplete or unrecognized, the installer warns and npm replaces it.
 - **Checksum mismatch:** the installer stops before running npm; do not bypass this check. Retry the download; if it persists, the release assets may be inconsistent.
 - **Network:** the installer uses `api.github.com`, `github.com` (release downloads may redirect to GitHub's asset CDN) and `registry.npmjs.org` for the package's production dependencies.
 - **Node.js or npm missing/outdated:** install Node.js 22+ from <https://nodejs.org/> (npm is included), open a new terminal, and re-run the installer.
@@ -96,11 +109,11 @@ The uninstaller removes only the `fix-storage-windows` package and its owned com
 
 ## Demo
 
-![fix-storage Windows terminal UI showing the read-only storage heatmap, category sidebar, and item list](public/images/windows-demo.jpg)
+![fix-storage Windows terminal UI showing the read-only storage heatmap, category sidebar, and item list](https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/public/images/windows-demo.jpg)
 
-<video src="public/images/fix-storage-promo-1080p.mp4" controls muted playsinline width="100%"></video>
+<video src="https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/public/images/fix-storage-promo-1080p.mp4" controls muted playsinline width="100%"></video>
 
-[Watch the promo video (1080p)](public/images/fix-storage-promo-1080p.mp4)
+[Watch the promo video (1080p)](https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/public/images/fix-storage-promo-1080p.mp4)
 
 ## Product scope
 
@@ -116,6 +129,7 @@ The uninstaller removes only the `fix-storage-windows` package and its owned com
 - Windows PowerShell 5.1 (`powershell.exe`) for read-only CIM volume discovery; the installer supports Windows PowerShell 5.1 or PowerShell 7+
 - Windows Terminal, PowerShell, PowerShell 7, or Windows Console
 - Internet access during installation (GitHub Releases and npm registry)
+- Optional: GitHub CLI (`gh`) to verify the release archive's build-provenance attestation
 - No administrator rights, pnpm, Rust, or Cargo are required for installed users
 
 ### Building from source or contributing
@@ -124,7 +138,7 @@ The uninstaller removes only the `fix-storage-windows` package and its owned com
 - Bun for the test suite and validation scripts
 - Rust toolchain with the MinGW linker only when rebuilding the bundled Rust scanner
 
-Runtime validation is still partial. See [WINDOWS.md](WINDOWS.md) and the [progress and validation notes](public/windows-progress.md) before treating output as release-verified.
+Runtime validation is still partial. See [WINDOWS.md](WINDOWS.md) and the [progress and validation notes](https://github.com/mdsahilnoob/fix-storage-windows/blob/main/public/windows-progress.md) before treating output as release-verified.
 
 The native Recycle Bin bridge from earlier development is archived source only. It is not reached by v1 runtime paths and is not included in the published package.
 
@@ -176,6 +190,8 @@ From a source checkout, use `node bin/fix-storage.cjs` in place of `fix-storage`
 
 ```powershell
 fix-storage                    # interactive read-only analysis
+fix-storage --version          # installed version
+fix-storage --doctor           # version, install path, Node.js, platform, scanner location
 fix-storage --demo             # synthetic data; reads and changes nothing
 fix-storage --plain            # text storage report
 fix-storage --json             # JSON storage report
@@ -223,6 +239,8 @@ These commands assume you are in the project directory. After running the instal
 | `node bin/fix-storage.cjs --scanner rust` | Forces the Rust scanner for diagnostics; falls back to TypeScript if it cannot run. |
 | `node bin/fix-storage.cjs --scanner typescript` | Forces the TypeScript scanner and skips Rust. |
 | `node bin/fix-storage.cjs --scanner-rust-path "C:\path\scanner.exe"` | Uses a specific Rust executable for diagnostics and fallback testing. |
+| `node bin/fix-storage.cjs --version` | Prints the installed fix-storage-windows version and exits. |
+| `node bin/fix-storage.cjs --doctor` | Prints version, install path, Node.js, platform, bundled scanner location and read-only mode diagnostics. |
 | `fix-storage` | Runs the installed command; remaining options are the same. |
 | `pnpm run start` | Builds, then opens the interactive view. |
 | `pnpm run demo` | Builds, then runs the demo. |
@@ -304,14 +322,14 @@ Windows access timestamps are not treated as last-opened dates. The interface di
 ## Documentation
 
 - [WINDOWS.md](WINDOWS.md): installation, behavior, limitations, troubleshooting, and validation requirements
-- [Architecture](public/windows-architecture.md)
-- [Cleanup security](public/windows-security.md)
-- [Storage categories](public/windows-storage-categories.md)
-- [Compatibility audit](public/windows-compatibility.md)
-- [Scanner contract](public/scanner-contract.md)
-- [Scanner benchmark baseline](public/scanner-benchmark.md)
-- [Rust scanner, fallback and binary delivery](public/scanner-rust.md)
-- [Progress and implementation status](public/windows-progress.md)
+- [Architecture](https://github.com/mdsahilnoob/fix-storage-windows/blob/main/public/windows-architecture.md)
+- [Cleanup security](https://github.com/mdsahilnoob/fix-storage-windows/blob/main/public/windows-security.md)
+- [Storage categories](https://github.com/mdsahilnoob/fix-storage-windows/blob/main/public/windows-storage-categories.md)
+- [Compatibility audit](https://github.com/mdsahilnoob/fix-storage-windows/blob/main/public/windows-compatibility.md)
+- [Scanner contract](https://github.com/mdsahilnoob/fix-storage-windows/blob/main/public/scanner-contract.md)
+- [Scanner benchmark baseline](https://github.com/mdsahilnoob/fix-storage-windows/blob/main/public/scanner-benchmark.md)
+- [Rust scanner, fallback and binary delivery](https://github.com/mdsahilnoob/fix-storage-windows/blob/main/public/scanner-rust.md)
+- [Progress and implementation status](https://github.com/mdsahilnoob/fix-storage-windows/blob/main/public/windows-progress.md)
 - [Changelog](CHANGELOG.md)
 
 ## License

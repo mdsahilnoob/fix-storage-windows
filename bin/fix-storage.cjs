@@ -1,10 +1,20 @@
 #!/usr/bin/env node
 "use strict";
 
+const fs = require("node:fs");
 const path = require("node:path");
 
 const args = process.argv.slice(2);
 const appDir = path.resolve(__dirname, "..");
+
+function packageVersion() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(appDir, "package.json"), "utf8"));
+    return typeof parsed.version === "string" && parsed.version.trim() ? parsed.version.trim() : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
 
 const linux = process.platform === "linux";
 const windows = process.platform === "win32";
@@ -28,10 +38,17 @@ ${linux || windows ? `  --drives       List mounted drives${windows ? " and volu
                   bundled Rust scanner automatically; TypeScript is the fallback.
   --scanner-rust-path <p>
                   Diagnostic override for the Rust executable path.
-` : ""}  -h, --help     Show this help.
+` : ""}  --version      Print the installed fix-storage-windows version and exit.
+  --doctor       Print version, install path, Node.js, platform and bundled
+                 scanner diagnostics, and exit.
+  -h, --help     Show this help.
 
 Automated cleanup is not supported in v1. Recommendations are informational
 only; you decide whether to act on them outside this application.
+
+Update or uninstall:
+  Re-run the official installer to update, or run uninstall.ps1 to remove:
+  https://github.com/mdsahilnoob/fix-storage-windows#install-on-windows
 `;
 
 // Reject cleanup requests before help or any application module loads: a
@@ -53,6 +70,27 @@ for (const arg of args) {
 
 if (args.includes("-h") || args.includes("--help")) {
   process.stdout.write(HELP);
+  process.exit(0);
+}
+
+if (args.includes("--version")) {
+  process.stdout.write(`fix-storage-windows ${packageVersion()}\n`);
+  process.exit(0);
+}
+
+if (args.includes("--doctor")) {
+  const scannerPath = path.join(appDir, "bin", "rust", "fix-storage-scanner-rust.exe");
+  const scanner = fs.existsSync(scannerPath) ? `present (${scannerPath})` : `missing (${scannerPath})`;
+  process.stdout.write(
+    [
+      `fix-storage-windows ${packageVersion()}`,
+      `Install directory: ${appDir}`,
+      `Node.js: ${process.version}`,
+      `Platform: ${process.platform} ${process.arch}`,
+      `Bundled Rust scanner: ${scanner}`,
+      "Mode: READ-ONLY storage analysis (no files are modified)",
+    ].join("\n") + "\n",
+  );
   process.exit(0);
 }
 
