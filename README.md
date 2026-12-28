@@ -1,5 +1,7 @@
 # fix-storage-windows
 
+![fix-storage Windows terminal UI showing the read-only storage heatmap, category sidebar, and item list](https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/public/images/windows-demo.jpg)
+
 ![fix-storage-windows demo playing inline: read-only Windows storage analysis UI with synthetic demo data](https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/public/images/fix-storage-promo.gif)
 
 **READ-ONLY MODE — NO FILES WILL BE MODIFIED.**
