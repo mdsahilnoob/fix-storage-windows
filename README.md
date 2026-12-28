@@ -1,5 +1,11 @@
 # fix-storage-windows
 
+![fix-storage Windows terminal UI showing the read-only storage heatmap, category sidebar, and item list](https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/public/images/windows-demo.jpg)
+
+<video src="https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/public/images/fix-storage-promo-1080p.mp4" controls muted playsinline width="100%"></video>
+
+[Watch the promo video (1080p)](https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/public/images/fix-storage-promo-1080p.mp4)
+
 **READ-ONLY MODE — NO FILES WILL BE MODIFIED.**
 
 `fix-storage-windows` v1 is a native Windows 10/11 storage analysis and cleanup recommendation tool. It measures disk usage, scans directories, classifies storage, identifies large files and caches, estimates potential cleanup opportunities, and presents recommendations. It **never** deletes, recycles, moves, renames, empties, or modifies files.
@@ -106,14 +112,6 @@ The uninstaller removes only the `fix-storage-windows` package and its owned com
 - **Node.js or npm missing/outdated:** install Node.js 22+ from <https://nodejs.org/> (npm is included), open a new terminal, and re-run the installer.
 - **`install.sh` is not the Windows installer:** it is the upstream macOS/Linux installer for the original project. On Windows use `install.ps1` as shown above.
 - **Rust scanner:** the bundled x64 scanner is included in the package and verified against its manifest after installation; no Rust toolchain is required. If it is blocked or unavailable, the application falls back once to the TypeScript scanner and reports that in the UI/JSON.
-
-## Demo
-
-![fix-storage Windows terminal UI showing the read-only storage heatmap, category sidebar, and item list](https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/public/images/windows-demo.jpg)
-
-<video src="https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/public/images/fix-storage-promo-1080p.mp4" controls muted playsinline width="100%"></video>
-
-[Watch the promo video (1080p)](https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/public/images/fix-storage-promo-1080p.mp4)
 
 ## Product scope
 
