@@ -4,7 +4,7 @@
 #   irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
 #
 # Optional pinned version:
-#   $env:FIX_STORAGE_VERSION = "0.1.1"
+#   $env:FIX_STORAGE_VERSION = "0.1.2"
 #   irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
 #
 # The installer downloads the latest published GitHub Release assets
@@ -297,7 +297,7 @@
       $rawVersion = $PinnedInput.Trim()
       if ($rawVersion.StartsWith('v') -or $rawVersion.StartsWith('V')) { $rawVersion = $rawVersion.Substring(1) }
       if (-not [regex]::IsMatch($rawVersion, $VersionPattern)) {
-        throw ("Invalid FIX_STORAGE_VERSION '{0}'. Use a version such as 0.1.1." -f $PinnedInput)
+        throw ("Invalid FIX_STORAGE_VERSION '{0}'. Use a version such as 0.1.2." -f $PinnedInput)
       }
       $expectedTag = 'v' + $rawVersion
       $release = Invoke-GitHubGet ($ApiBase + '/releases/tags/' + $expectedTag)

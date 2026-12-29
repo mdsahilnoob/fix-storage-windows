@@ -1,6 +1,6 @@
 {
   "name": "fix-storage-windows",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Read-only Windows 10 and 11 storage analysis with cleanup recommendations; no files are modified.",
   "keywords": [
     "windows",

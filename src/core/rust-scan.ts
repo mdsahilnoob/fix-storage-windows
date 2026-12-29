@@ -142,11 +142,17 @@ export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot)
       const skipPaths = layout.drive.mounts
         .map((mount) => mount.point)
         .filter((path) => normalPath(path) !== normalPath(layout.drive.mount));
+      // Match the TypeScript scanner's category order so the first visible
+      // category (Apps) populates first while later roots are still pending.
+      const categoryOrder = CATEGORIES.map((category) => category.id as string);
+      const orderedRoots = [...layout.roots].sort(
+        (left, right) => categoryOrder.indexOf(left.category) - categoryOrder.indexOf(right.category),
+      );
       const request: RustScanRequest = {
         type: "scan_request",
         schemaVersion: "1.0",
         requestId: randomUUID(),
-        roots: layout.roots.map((root) => ({
+        roots: orderedRoots.map((root) => ({
           path: root.path,
           category: root.category,
           ...(root.hidden ? { hiddenCategory: root.hidden } : {}),
@@ -188,6 +194,7 @@ export function startRustScan(layout: Layout, onUpdate: (snapshot: ScanSnapshot)
             onUpdate(snapshotFrom(items, issues, volume, "scanning", current, undefined, undefined, false, running));
           } else if (value.type === "progress") {
             current = typeof value.root === "string" ? value.root : "";
+            onUpdate(snapshotFrom(items, issues, volume, "scanning", current, undefined, undefined, false, running));
           } else if (value.type === "scan_error" || value.type === "scan_warning") {
             const issue = value as unknown as RustIssue;
             if (issue.displayPath && issue.pathKey) issues.push(issue);

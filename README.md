@@ -82,7 +82,7 @@ irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/insta
 Pin a specific published version:
 
 ```powershell
-$env:FIX_STORAGE_VERSION = "0.1.1"
+$env:FIX_STORAGE_VERSION = "0.1.2"
 irm https://raw.githubusercontent.com/mdsahilnoob/fix-storage-windows/main/install.ps1 | iex
 ```
 

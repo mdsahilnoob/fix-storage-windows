@@ -64,6 +64,58 @@ rustTest("maps hidden dot folders to the layout hidden category", async () => {
   expect(scan.items.developer[0]?.path).toContain(".hidden");
 });
 
+rustTest("streams progress and partial directory results before completion", async () => {
+  root = await fsp.mkdtemp(join(tmpdir(), "fix-storage-rust-progress-"));
+  await fsp.mkdir(join(root, "alpha"));
+  await fsp.writeFile(join(root, "alpha", "a.bin"), Buffer.alloc(1000, 7));
+  await fsp.mkdir(join(root, "beta"));
+  await fsp.writeFile(join(root, "beta", "b.bin"), Buffer.alloc(2000, 7));
+  const drive = { ...demoDrives()[0], mount: root, capacity: 1_000_000_000, freeSpace: 900_000_000 };
+  const layout = { ...demoLayout(drive), roots: [{ path: root, category: "documents" as const }] };
+  const snapshots: Array<{ phase: string; current: string; measured: number }> = [];
+  const scan = await startRustScan(
+    layout,
+    (snapshot) => snapshots.push({ phase: snapshot.phase, current: snapshot.current, measured: snapshot.measured }),
+    { executable, batchSize: 200, threads: 2 },
+  ).done;
+
+  expect(scan.phase).toBe("completed");
+  const scanning = snapshots.filter((snapshot) => snapshot.phase === "scanning");
+  expect(scanning.some((snapshot) => snapshot.current.toLowerCase() === root.toLowerCase())).toBe(true);
+  expect(scanning.some((snapshot) => snapshot.current.toLowerCase() === root.toLowerCase() && snapshot.measured > 0)).toBe(true);
+});
+
+rustTest("scans apps roots before other categories to populate the initial view early", async () => {
+  root = await fsp.mkdtemp(join(tmpdir(), "fix-storage-rust-order-"));
+  const docsRoot = join(root, "docs");
+  const appsRoot = join(root, "apps");
+  await fsp.mkdir(docsRoot);
+  await fsp.mkdir(appsRoot);
+  await fsp.writeFile(join(docsRoot, "note.txt"), Buffer.alloc(100, 7));
+  await fsp.writeFile(join(appsRoot, "app.bin"), Buffer.alloc(200, 7));
+  const drive = { ...demoDrives()[0], mount: root, capacity: 1_000_000_000, freeSpace: 900_000_000 };
+  const layout = {
+    ...demoLayout(drive),
+    roots: [
+      { path: docsRoot, category: "documents" as const },
+      { path: appsRoot, category: "apps" as const },
+    ],
+  };
+  const snapshots: Array<{ phase: string; current: string; sizes: Record<string, number> }> = [];
+  const scan = await startRustScan(
+    layout,
+    (snapshot) => snapshots.push({ phase: snapshot.phase, current: snapshot.current, sizes: snapshot.sizes }),
+    { executable, batchSize: 200, threads: 2 },
+  ).done;
+
+  expect(scan.phase).toBe("completed");
+  const firstRoot = snapshots.find((snapshot) => snapshot.phase === "scanning" && snapshot.current && snapshot.current === appsRoot);
+  expect(firstRoot).toBeDefined();
+  expect(snapshots.some((snapshot) => snapshot.phase === "scanning" && snapshot.current === docsRoot)).toBe(true);
+  expect(scan.sizes.apps).toBe(200);
+  expect(scan.sizes.documents).toBe(100);
+});
+
 rustTest("propagates Rust cancellation into the ScanSnapshot phase", async () => {
   root = await fsp.mkdtemp(join(tmpdir(), "fix-storage-rust-cancel-"));
   await fsp.writeFile(join(root, "a.bin"), Buffer.alloc(100, 7));

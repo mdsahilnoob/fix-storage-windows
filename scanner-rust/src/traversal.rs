@@ -1,7 +1,8 @@
 use std::collections::HashSet;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::mpsc;
 
 static MAX_QUEUE_DEPTH: AtomicUsize = AtomicUsize::new(0);
 static MAX_ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
@@ -112,50 +113,70 @@ impl<'a> Traversal<'a> {
         result
     }
 
-    /// Measure direct child directories with a bounded worker pool. Each
-    /// worker recursively measures one directory; workers never recurse into
-    /// a shared mutable tree, so aggregation remains deterministic.
-    pub fn measure_dirs(&self, paths: &[PathBuf], threads: usize) -> Vec<DirMeasurement> {
+    /// Measure direct child directories with a bounded worker pool and invoke
+    /// `on_result` on the calling thread as each directory finishes. Streaming
+    /// completed directories keeps the scan responsive while workers never
+    /// share mutable state.
+    pub fn measure_dirs_streaming<F>(
+        &self,
+        paths: &[PathBuf],
+        threads: usize,
+        mut on_result: F,
+    ) -> io::Result<()>
+    where
+        F: FnMut(usize, DirMeasurement) -> io::Result<()>,
+    {
         if paths.is_empty() {
-            return Vec::new();
+            return Ok(());
         }
         let workers = threads.clamp(1, paths.len());
         MAX_QUEUE_DEPTH.fetch_max(paths.len(), Ordering::Relaxed);
         WORKER_LIMIT.fetch_max(workers, Ordering::Relaxed);
         if workers == 1 {
             MAX_ACTIVE_WORKERS.fetch_max(1, Ordering::Relaxed);
-            return paths.iter().map(|path| self.measure_dir(path)).collect();
+            for (index, path) in paths.iter().enumerate() {
+                if self.cancelled() {
+                    break;
+                }
+                let measured = self.measure_dir(path);
+                on_result(index, measured)?;
+            }
+            return Ok(());
         }
         let next = AtomicUsize::new(0);
-        let results: Mutex<Vec<Option<DirMeasurement>>> =
-            Mutex::new((0..paths.len()).map(|_| None).collect());
-        std::thread::scope(|scope| {
+        let (tx, rx) = mpsc::channel::<(usize, DirMeasurement)>();
+        std::thread::scope(|scope| -> io::Result<()> {
             for _ in 0..workers {
-                scope.spawn(|| loop {
+                let tx = tx.clone();
+                let next = &next;
+                scope.spawn(move || loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= paths.len() || self.cancelled() {
                         break;
                     }
-                    let active = ACTIVE_WORKERS.fetch_add(1, Ordering::Relaxed) + 1;
+                    let active = ACTIVE_WORKERS.fetch_add(1, Ordering::Relaxed).saturating_add(1);
                     MAX_ACTIVE_WORKERS.fetch_max(active, Ordering::Relaxed);
                     let measured = self.measure_dir(&paths[index]);
                     ACTIVE_WORKERS.fetch_sub(1, Ordering::Relaxed);
-                    if let Ok(mut slots) = results.lock() {
-                        slots[index] = Some(measured);
+                    if tx.send((index, measured)).is_err() {
+                        break;
                     }
                 });
             }
-        });
-        results
-            .into_inner()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|slot| {
-                slot.unwrap_or(DirMeasurement {
-                    bytes: 0,
-                    errors: Vec::new(),
-                })
-            })
-            .collect()
+            drop(tx);
+            let mut first_error: Option<io::Error> = None;
+            for (index, measured) in rx {
+                if first_error.is_some() {
+                    continue;
+                }
+                if let Err(error) = on_result(index, measured) {
+                    first_error = Some(error);
+                }
+            }
+            match first_error {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
+        })
     }
 }

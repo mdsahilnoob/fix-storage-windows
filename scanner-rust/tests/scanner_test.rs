@@ -316,6 +316,47 @@ fn batches_are_bounded_and_protocol_emits_terminal_event() {
 }
 
 #[test]
+fn streams_completed_directories_in_separate_batches() {
+    let fixture = Fixture::new("streaming");
+    fixture.write("alpha/a.bin", 100);
+    fixture.write("beta/b.bin", 200);
+    let mut request = request(
+        &fixture.root,
+        vec![root(&fixture.root, "documents")],
+        vec![],
+        vec![],
+        1_000_000,
+    );
+    request.options.batch_size = 200;
+    request.options.threads = 2;
+    let mut sink = RecordingSink::default();
+    let result = scan(&request, &mut sink, &AtomicBool::new(false)).unwrap();
+
+    let batches: Vec<&Value> = sink
+        .events
+        .iter()
+        .filter(|event| event["type"] == "entries_batch")
+        .collect();
+    assert_eq!(batches.len(), 2);
+    for batch in &batches {
+        assert_eq!(batch["payload"]["entries"].as_array().unwrap().len(), 1);
+    }
+    let first_batch = sink
+        .events
+        .iter()
+        .position(|event| event["type"] == "entries_batch")
+        .unwrap();
+    let first_progress = sink
+        .events
+        .iter()
+        .position(|event| event["type"] == "progress")
+        .unwrap();
+    assert!(first_progress < first_batch);
+    assert_eq!(result.summary.measured_bytes, 300);
+    assert_eq!(result.entries.len(), 2);
+}
+
+#[test]
 fn long_paths_are_scanned_with_extended_io() {
     let fixture = Fixture::new("long");
     let mut deep = fixture.root.clone();

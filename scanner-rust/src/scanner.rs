@@ -76,6 +76,10 @@ impl State {
         }
     }
 
+    fn entry_count(&self) -> usize {
+        self.file_entries + self.directory_entries
+    }
+
     fn add_issue(&mut self, issue: ScanIssue, sink: &mut dyn EventSink) -> io::Result<()> {
         let event = if issue.kind == "reparse" {
             "scan_warning"
@@ -187,6 +191,16 @@ pub fn scan(
         if traversal.is_foreign_root(&path) {
             continue;
         }
+        sink.emit(
+            "progress",
+            json!({
+                "root": root.path,
+                "category": root.category,
+                "measuredBytes": state.measured,
+                "entries": state.entry_count(),
+                "errors": state.errors.len(),
+            }),
+        )?;
         scan_root(
             &mut state,
             &traversal,
@@ -204,7 +218,7 @@ pub fn scan(
                 "root": root.path,
                 "category": root.category,
                 "measuredBytes": state.measured,
-                "entries": state.entries.len(),
+                "entries": state.entry_count(),
                 "errors": state.errors.len(),
             }),
         )?;
@@ -311,11 +325,14 @@ fn scan_root(
         }
     }
 
+    // Flush loose files discovered directly under this root before walking its
+    // subdirectories so the UI can show progress immediately.
+    state.flush_entries(sink, batch_size, true)?;
+
     let paths: Vec<PathBuf> = directories.iter().map(|(path, _)| path.clone()).collect();
-    let measured = traversal.measure_dirs(&paths, threads);
-    for (index, result) in measured.into_iter().enumerate() {
+    traversal.measure_dirs_streaming(&paths, threads, |index, result| {
         if traversal.cancelled() {
-            break;
+            return Ok(());
         }
         for issue in result.errors {
             state.add_issue(issue, sink)?;
@@ -329,8 +346,11 @@ fn scan_root(
                 logical_bytes: result.bytes,
                 category: directory_category.clone(),
             });
-            state.flush_entries(sink, batch_size, false)?;
+            // Emit each completed top-level directory as its own batch so
+            // long root scans update the UI while slower siblings continue.
+            state.flush_entries(sink, batch_size, true)?;
         }
-    }
+        Ok(())
+    })?;
     Ok(())
 }

@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-12-29
+
+**Windows port public beta. Runtime validation remains partial (see [WINDOWS.md](WINDOWS.md)).**
+
+**v1 is a read-only storage analysis and cleanup recommendation application. Automated cleanup is no longer supported on any platform. No hidden cleanup mode or activation flag exists.**
+
+### Fixed
+
+- The Rust scanner now streams root-level entries and each completed top-level directory immediately instead of buffering an entire root. On a full system-drive scan, the first measured data and Apps entries now appear within milliseconds rather than waiting for `C:\Windows` (tens of seconds) to finish.
+- The Rust scanner emits progress events at root start and completion, and `rust-scan.ts` refreshes the UI snapshot on progress so the current path and measured storage update live during scanning.
+- Rust scans now process roots in category order (Apps first), matching the TypeScript scanner, so the initially selected Apps view starts populating immediately.
+- Added Rust scanner streaming tests and TypeScript adapter tests for progress snapshots and category-ordered root processing.
+
+### Changed
+
+- Rebuilt the bundled Windows x64 Rust scanner (`bin/rust/fix-storage-scanner-rust.exe`) and updated its manifest SHA-256/size. The scanner still imports only Windows system DLLs and remains version `0.1.0`.
+
 ## [0.1.1] - 2026-12-27
 
 **Windows port public beta. Runtime validation remains partial (see [WINDOWS.md](WINDOWS.md)).**
@@ -106,6 +123,7 @@ The sections below are inherited from the upstream `fix-storage` baseline for at
 - `--dry-run`, `--demo`, `--plain` and `--json` modes.
 - `curl | sh` installer with `--version` and `--uninstall`.
 
-[Unreleased]: https://github.com/mdsahilnoob/fix-storage-windows/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/mdsahilnoob/fix-storage-windows/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/mdsahilnoob/fix-storage-windows/releases/tag/v0.1.2
 [0.1.1]: https://github.com/mdsahilnoob/fix-storage-windows/releases/tag/v0.1.1
 [0.1.0]: https://github.com/mdsahilnoob/fix-storage-windows/releases/tag/v0.1.0
